@@ -4,7 +4,7 @@ compatibility_date = "2026-11-01"
 
 [vars]
 # Your site's origin(s), comma separated. localhost is always allowed for development.
-ALLOWED_ORIGINS = "https://living-athens.example.com"
+ALLOWED_ORIGINS = "https://living-athens.georgekiritsis.com"
 
 # Secrets (never commit them):
 #   npx wrangler secret put FIRMS_MAP_KEY --config worker/wrangler.toml
