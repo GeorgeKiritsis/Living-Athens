@@ -363,6 +363,17 @@ PROP_KINDS = {("highway", "street_lamp"): 0, ("amenity", "bench"): 1, ("man_made
               ("railway", "subway_entrance"): 6}
 
 
+POI_KINDS = [("bike", {("amenity", "bicycle_rental"), ("amenity", "bicycle_parking")}), ("museum", {("tourism", "museum"), ("tourism", "gallery")}),
+             ("stage", {("amenity", "theatre"), ("amenity", "cinema"), ("amenity", "arts_centre")}), ("view", {("tourism", "viewpoint")})]
+
+
+def poi_kind(t):
+    for kind, tags in POI_KINDS:
+        if any(t.get(k) == v for k, v in tags):
+            return kind
+    return None
+
+
 def prop_kind(t):
     for (k, v), kind in PROP_KINDS.items():
         if t.get(k) == v:
@@ -415,7 +426,7 @@ def read_osm(pbf: Path):
     def in_box(lat, lon):
         return b[0] <= lat <= b[2] and b[1] <= lon <= b[3]
 
-    out = {"rock": [], "parts": [], "props": [], "fountains": [], "walls": [], "steps": [], "footways": [], "peaks": [], "cliffs": [], "buildings": [], "areas": [], "roads": [], "rails": {}, "trees": [], "tree_rows": [], "routes": [], "places": [], "coast": []}
+    out = {"pois": [], "cycleways": [], "rock": [], "parts": [], "props": [], "fountains": [], "walls": [], "steps": [], "footways": [], "peaks": [], "cliffs": [], "buildings": [], "areas": [], "roads": [], "rails": {}, "trees": [], "tree_rows": [], "routes": [], "places": [], "coast": []}
     keys = ("building", "building:part", "historic", "highway", "railway", "landuse", "leisure", "natural", "amenity", "place", "area:highway", "aeroway", "route", "water",
             "man_made", "tourism", "shop", "barrier")
     fp = osmium.FileProcessor(str(pbf)).with_locations().with_areas().with_filter(KeyFilter(*keys))
@@ -430,6 +441,10 @@ def read_osm(pbf: Path):
                 out["trees"].append((loc.lat, loc.lon, t.get("leaf_type", ""), t.get("species", "") or t.get("genus", "")))
             elif nat == "peak" and parse_num(t.get("ele")):
                 out["peaks"].append((loc.lat, loc.lon, parse_num(t.get("ele")), t.get("name:en") or t.get("name", "")))
+            elif in_core(loc.lat, loc.lon) and (pk := poi_kind(t)) is not None:
+                out["pois"].append((pk, loc.lat, loc.lon, t.get("name:en") or t.get("name", ""), t.get("name", "")))
+                if (kind := prop_kind(t)) is not None:
+                    out["props"].append((kind, loc.lat, loc.lon, parse_num(t.get("direction")) or 0.0))
             elif in_core(loc.lat, loc.lon) and (kind := prop_kind(t)) is not None:
                 out["props"].append((kind, loc.lat, loc.lon, parse_num(t.get("direction")) or 0.0))
             elif t.get("place") in ("suburb", "neighbourhood", "quarter"):
@@ -456,6 +471,9 @@ def read_osm(pbf: Path):
                 out["rails"][o.id] = {"kind": rw, "coords": coords, "ids": [n.ref for n in nodes], "tunnel": tunnel}
             if t.get("natural") == "tree_row":
                 out["tree_rows"].append(coords)
+            if in_core(*coords[0]) and (hw == "cycleway" or t.get("cycleway") in ("lane", "track") or t.get("cycleway:right") in ("lane", "track")
+                                        or t.get("cycleway:left") in ("lane", "track") or t.get("cycleway:both") in ("lane", "track") or t.get("bicycle") == "designated"):
+                out["cycleways"].append(coords)
             if t.get("natural") == "cliff":
                 out["cliffs"].append(coords)
             if in_core(*coords[0]):
@@ -481,6 +499,10 @@ def read_osm(pbf: Path):
             if ROCK[0] <= lat <= ROCK[2] and ROCK[1] <= lon <= ROCK[3] and ("building" in t or "building:part" in t or t.get("historic") == "ruins"):
                 out["rock"].append({"rings": rings, "part": "building:part" in t, "building": "building" in t, "h": parse_height(t),
                                     "mh": parse_num(t.get("min_height")), "name": t.get("name:en") or t.get("name", "")})
+            if in_core(lat, lon) and (pk := poi_kind(t)) is not None:
+                la = sum(p[0] for p in rings[0]) / len(rings[0])
+                lo = sum(p[1] for p in rings[0]) / len(rings[0])
+                out["pois"].append((pk, la, lo, t.get("name:en") or t.get("name", ""), t.get("name", "")))
             if t.get("amenity") == "fountain" and in_core(lat, lon):
                 out["fountains"].append(rings)
             s3 = s3db(t)
@@ -1189,6 +1211,46 @@ def bake_props(osm, terrain: Terrain):
                                        "y": np.round(y * 10).astype(np.int16), "d": np.round(arr[:, 3]).astype(np.uint8)}, {"q": 0.5, "counts": counts})
 
 
+def bake_pois(osm, terrain: Terrain):
+    """Round map icons: bikes, museums, theatres/cinemas, viewpoints (OSM) and metro/tram stations (STASY GTFS)."""
+    seen, pois = set(), []
+    for kind, lat, lon, en, el in osm["pois"]:
+        x, z = to_xz(lat, lon)
+        key = (kind, round(x / 15), round(z / 15))  # a node and its area, or duplicates: keep one
+        if key in seen or max(abs(x), abs(z)) > CORE + 200:
+            continue
+        seen.add(key)
+        pois.append({"k": kind, "x": round(x, 1), "z": round(z, 1), "en": en, "el": el or en})
+    zf = zipfile.ZipFile(fetch(GTFS_URL, "stasy_gtfs.zip"))
+    rd = lambda n: list(csv.DictReader(io.TextIOWrapper(zf.open(n), "utf-8-sig")))
+    routes = {r["route_id"]: r["route_short_name"] for r in rd("routes.txt")}
+    trip_route = {t["trip_id"]: routes[t["route_id"]] for t in rd("trips.txt")}
+    stop_lines = defaultdict(set)
+    with zf.open("stop_times.txt") as f:
+        for r in csv.DictReader(io.TextIOWrapper(f, "utf-8-sig")):
+            stop_lines[r["stop_id"]].add(trip_route.get(r["trip_id"], ""))
+    by_name = {}
+    for st in rd("stops.txt"):
+        x, z = to_xz(float(st["stop_lat"]), float(st["stop_lon"]))
+        if max(abs(x), abs(z)) > CORE + 600:
+            continue
+        b = by_name.setdefault(st["stop_name"], {"x": [], "z": [], "lines": set()})
+        b["x"].append(x); b["z"].append(z); b["lines"] |= stop_lines[st["stop_id"]]
+    for name, b in by_name.items():
+        lines = sorted(l for l in b["lines"] if l)
+        if lines:
+            pois.append({"k": "tram" if all(l.startswith("T") for l in lines) else "metro", "x": round(float(np.mean(b["x"])), 1), "z": round(float(np.mean(b["z"])), 1),
+                         "el": name.title(), "en": name.title(), "lines": lines})
+    for p in pois:
+        p["y"] = round(float(terrain.at(np.array([p["x"]]), np.array([p["z"]]))[0]), 1)
+    cyc = [[round(v, 1) for la, lo in c for v in to_xz(la, lo)] for c in osm["cycleways"]]
+    counts = defaultdict(int)
+    for p in pois:
+        counts[p["k"]] += 1
+    log(f"pois: {dict(counts)}, cycleways {len(cyc)}")
+    return write_json("pois.json.gz", {"pois": pois, "cycleways": cyc})
+
+
 def bake_places(osm, named):
     places = []
     for p in osm["places"]:
@@ -1235,6 +1297,7 @@ def main():
     sizes += bake_metro(osm, terrain, stats)
     sizes += bake_places(osm, named)
     sizes += bake_props(osm, terrain)
+    sizes += bake_pois(osm, terrain)
 
     meta = {"center": CENTER, "ext": EXT, "mid": MID, "core": CORE, "grid": GRID, "ground": {"far": EXT, "core": 2048},
             "acropolis": ACROPOLIS, "generated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "stats": stats,
