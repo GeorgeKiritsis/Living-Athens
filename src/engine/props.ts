@@ -67,7 +67,7 @@ function fountainGeo() {
 }
 
 /** The Greek flag: nine stripes and a cross, drawn once. */
-function flagTexture() {
+export function flagTexture() {
   const c = document.createElement('canvas');
   c.width = 108; c.height = 72;
   const g = c.getContext('2d')!;
@@ -134,4 +134,29 @@ export async function loadProps() {
       glowMat.emissiveIntensity = lamps * 2.2;
     },
   };
+}
+
+/** A single big Greek flag on a tall pole, waving (the one on the Acropolis belvedere). */
+export function greekFlag(poleH = 18, w = 7.2) {
+  const g = new THREE.Group();
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.2, poleH, 8).translate(0, poleH / 2, 0), new THREE.MeshStandardMaterial({ color: '#e9ecef', roughness: 0.5 }));
+  const knob = new THREE.Mesh(new THREE.SphereGeometry(0.28, 10, 8).translate(0, poleH + 0.2, 0), new THREE.MeshStandardMaterial({ color: '#d8b45a', roughness: 0.4, metalness: 0.4 }));
+  const mat = new THREE.MeshStandardMaterial({ map: flagTexture(), side: THREE.DoubleSide, roughness: 0.85, emissive: '#ffffff', emissiveIntensity: 0 });
+  mat.emissiveMap = mat.map;
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uTime = shared.uTime;
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform float uTime;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        float k = uv.x; // 0 at the pole
+        transformed.z += (sin(uTime * 2.6 - k * 6.0) * 0.55 + sin(uTime * 4.1 - k * 11.0) * 0.18) * k;
+        transformed.y += sin(uTime * 1.7 - k * 4.0) * 0.15 * k - 0.25 * k * k;`);
+  };
+  const h = w * 2 / 3;
+  const flag = new THREE.Mesh(new THREE.PlaneGeometry(w, h, 24, 6).translate(w / 2 + 0.15, poleH - h / 2 - 0.2, 0), mat);
+  pole.castShadow = flag.castShadow = true;
+  g.add(pole, knob, flag);
+  g.name = 'acropolis-flag';
+  g.userData.setNight = (lit: number) => { mat.emissiveIntensity = 0.45 * lit; };
+  return g;
 }

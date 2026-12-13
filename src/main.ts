@@ -5,7 +5,8 @@ import { Terrain } from './engine/terrain.ts';
 import { loadBuildings } from './engine/buildings.ts';
 import { loadTrees } from './engine/trees.ts';
 import { buildAcropolis, buildOlympieion } from './engine/acropolis.ts';
-import { loadProps } from './engine/props.ts';
+import { loadProps, greekFlag } from './engine/props.ts';
+import { toX, toZ } from './engine/geo.ts';
 import { loadLandmarks } from './engine/landmarks.ts';
 import { dataUrl, fetchBytes } from './engine/pack.ts';
 import { toLat, toLon } from './engine/geo.ts';
@@ -41,6 +42,22 @@ async function boot() {
   pois.drape(heightAt);
   const acropolis = acro.group, olympieion = buildOlympieion(heightAt);
   engine.scene.add(bld.group, trees.group, acropolis, olympieion, props.group, marks.group, pois.group);
+  // the Greek flag on the belvedere at the east end of the Acropolis, as in reality
+  const flag = greekFlag(24, 10);
+  {
+    // the easternmost point of the plateau near the belvedere, pulled 6 m in from the edge
+    const tx = toX(23.72878), tz = toZ(37.97162), top = acro.rockTop;
+    let bx = tx, bz = tz, best = -Infinity;
+    for (let dz = -40; dz <= 40; dz += 2) for (let dx = -160; dx <= 40; dx += 2) {
+      const x = tx + dx, z = tz + dz;
+      if (heightAt(x, z) < top - 0.4 || heightAt(x + 6, z) < top - 0.4) continue;
+      const score = x - Math.abs(dz) * 0.6;
+      if (score > best) { best = score; bx = x; bz = z; }
+    }
+    flag.position.set(bx, heightAt(bx, bz), bz);
+    flag.rotation.y = -0.6;
+  }
+  acropolis.add(flag);
 
   // live data
   const ctx: AdapterContext = { proxy: import.meta.env.VITE_PROXY_URL || undefined, get: getWithTimeout, data: fetchBytes };
@@ -92,6 +109,7 @@ async function boot() {
     document.body.classList.toggle('night', engine.night > 0.5);
     bld.setNight(shared.uLamps.value, engine.camera.position.distanceTo(engine.controls.target));
     acro.setNight(shared.uLamps.value);
+    flag.userData.setNight(shared.uLamps.value);
     props.tick(engine.camera, engine.controls.target, shared.uLamps.value);
     marks.tick(engine.camera.position.distanceTo(engine.controls.target), shared.uLamps.value);
     fx.night = engine.night;
