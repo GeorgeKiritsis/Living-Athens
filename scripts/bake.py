@@ -224,23 +224,20 @@ def sculpt(X, Z, H, plat):
     d = shapely.distance(pts, poly.exterior)
     d = np.where(shapely.contains(poly, pts), -d, d)
     noise = np.sin(px * 0.11 + np.cos(pz * 0.07) * 2.3) * np.cos(pz * 0.13 - px * 0.05) * 3.0
-    # the west end (Propylaia) is the one gentle approach; everywhere else the rock falls in cliffs.
-    # The visible cliff face is a 3D mesh in the client; the height field only has to stay inside it.
+    # Like Lycabettus: the natural hill from the DEM, with a level summit and a short, steep rock band under the
+    # walls (~15 m), easing back into the real slope within ~45 m. No deep cut, no separate cliff mesh.
     c = poly.centroid
     ang = np.arctan2(pz - c.y, px - c.x)
     west = np.clip((np.cos(ang - np.pi) - 0.965) / 0.02, 0, 1)
-    dd = np.maximum(0, d + noise * 0.4)
-    cliff = 30 * (1 - np.exp(-dd / 2.2)) + 0.5 * dd
-    ramp = 0.32 * dd + 4 * (1 - np.exp(-dd / 6))
-    drop = cliff * (1 - west) + ramp * west
-    target = top - drop
+    dd = np.maximum(0, d + noise * 0.5)
+    band = 15 * (1 - np.exp(-dd / 3.5)) + 0.45 * dd
+    ramp = 0.3 * dd
+    target = top - (band * (1 - west) + ramp * west)
     h = H[m]
-    # at the foot of the cliffs the DEM still has the old rounded hill, which would bury the cliff face:
-    # cut it down to the cliff line, then blend back into the natural slope further out
-    w = np.clip((dd - 14) / 40, 0, 1)
+    w = np.clip((dd - 8) / 40, 0, 1)
     w = w * w * (3 - 2 * w)
-    carved = np.minimum(h, target) * (1 - w) + np.maximum(h * 0 + np.minimum(h, target), np.minimum(h, top - 30)) * 0 + h * w
-    out = np.where(d <= 0, top, carved)
+    blended = target * (1 - w) + h * w
+    out = np.where(d <= 0, top, np.minimum(np.maximum(blended, h - 25), np.maximum(target, h)))
     H = H.copy()
     H[m] = out
     return H
