@@ -194,3 +194,7 @@ body.night .label { color: #e9e4d6; text-shadow: 0 0 4px #000, 0 0 8px rgba(0, 0
   .welcome { bottom: 66px; }
   .brand h1 { font-size: 22px; }
 }
+
+/* map labels sit under every panel, card and menu */
+.labels { z-index: 0; }
+.panel, .toolbar, .drawer, .card, .welcome, .tour, .activity, .brand { z-index: 2; }
