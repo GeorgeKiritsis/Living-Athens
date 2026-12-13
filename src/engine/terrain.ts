@@ -84,13 +84,17 @@ export class Terrain {
         .replace('#include <map_fragment>', `#include <map_fragment>
           {
             float ad0 = length(vXZ - uAcro.xy);
-            float onRock = smoothstep(uAcro.z + 95.0, uAcro.z + 55.0, ad0) * smoothstep(uAcro.w - 70.0, uAcro.w - 45.0, vY);
             vec3 wn = normalize(cross(dFdx(vWP), dFdy(vWP)));
             float steep = 1.0 - abs(wn.y);
+            // stone only on the plateau and the cliff faces; the gentler slopes keep the map (trees, paths, grass)
+            float near = smoothstep(uAcro.z + 80.0, uAcro.z + 40.0, ad0);
+            float onTop = smoothstep(uAcro.w - 4.0, uAcro.w - 1.0, vY);
+            float onCliff = smoothstep(0.35, 0.6, steep) * smoothstep(uAcro.w - 55.0, uAcro.w - 35.0, vY);
+            float onRock = near * max(onTop, onCliff);
             float strata = 0.5 + 0.5 * sin(vY * 0.55 + sin(vXZ.x * 0.05) * 1.5 + cos(vXZ.y * 0.04));
             vec3 top = vec3(0.86, 0.82, 0.73);
             vec3 cliff = mix(vec3(0.70, 0.61, 0.47), vec3(0.60, 0.51, 0.39), strata);
-            vec3 stone = mix(top, cliff, smoothstep(0.08, 0.3, steep));
+            vec3 stone = mix(top, cliff, onCliff * (1.0 - onTop));
             diffuseColor.rgb = mix(diffuseColor.rgb, stone, onRock);
           }`)
         // the Acropolis rock floodlit at night: warm light on the cliffs, strongest just under the rim
