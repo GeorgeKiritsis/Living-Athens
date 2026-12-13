@@ -157,6 +157,16 @@ def bake_terrain(osm):
     natural = ndimage.gaussian_filter(natural, 1.5)
     relief = np.maximum(ndimage.gaussian_filter(H, 0.7) - 4.0, opened)
     dtm = opened * (1 - natural) + relief * natural
+    # the 30 m DEM shaves hilltops: raise each mapped peak to its surveyed `ele` with a smooth bump
+    for lat, lon, ele, name in osm["peaks"]:
+        px, pz = to_xz(lat, lon)
+        if max(abs(px), abs(pz)) > EXT:
+            continue
+        cur = float(ndimage.map_coordinates(dtm, [[(pz + EXT) / GRID], [(px + EXT) / GRID]], order=1)[0])
+        if ele - cur > 1:
+            d2 = (X - px) ** 2 + (Z - pz) ** 2
+            dtm += (ele - cur) * np.exp(-d2 / (2 * 55.0 ** 2))
+            log(f"peak {name or '?'}: {cur:.0f} → {ele:.0f} m")
     return xs, zs, dtm.astype(np.float32)
 
 
@@ -254,6 +264,61 @@ def inside_ext(lat, lon, half=EXT):
     return -half <= x <= half and -half <= z <= half
 
 
+CORE_PAD = 200
+_CORE_LAT = (CENTER[0] - (CORE + CORE_PAD) / M_LAT, CENTER[0] + (CORE + CORE_PAD) / M_LAT)
+_CORE_LON = (CENTER[1] - (CORE + CORE_PAD) / M_LON, CENTER[1] + (CORE + CORE_PAD) / M_LON)
+
+
+def in_core(lat, lon):
+    return _CORE_LAT[0] <= lat <= _CORE_LAT[1] and _CORE_LON[0] <= lon <= _CORE_LON[1]
+
+
+PROP_KINDS = {("highway", "street_lamp"): 0, ("amenity", "bench"): 1, ("man_made", "flagpole"): 2, ("amenity", "fountain"): 3,
+              ("shop", "kiosk"): 4, ("amenity", "kiosk"): 4, ("tourism", "artwork"): 5, ("historic", "memorial"): 5, ("historic", "monument"): 5,
+              ("railway", "subway_entrance"): 6}
+
+
+def prop_kind(t):
+    for (k, v), kind in PROP_KINDS.items():
+        if t.get(k) == v:
+            return kind
+    return None
+
+
+ROOF_SHAPES = {"flat": 0, "gabled": 1, "hipped": 2, "half-hipped": 2, "side_half-hipped": 2, "mansard": 2, "gambrel": 2,
+               "pyramidal": 3, "skillion": 4, "round_skillion": 4, "dome": 5, "onion": 5, "round": 6}
+CSS = {"white": "#ffffff", "black": "#222222", "grey": "#9a9a9a", "gray": "#9a9a9a", "silver": "#c0c0c0", "red": "#b4432f",
+       "darkred": "#7d2a1e", "maroon": "#7d2a1e", "brown": "#8a5a3c", "orange": "#d98a3c", "yellow": "#e8cf6a", "beige": "#e6d8b8",
+       "tan": "#d2b48c", "ivory": "#f4f0e0", "cream": "#f2e8cf", "green": "#5d8a4e", "darkgreen": "#3f6338", "blue": "#4a6f9a",
+       "lightblue": "#a9c6e0", "lightgrey": "#d3d3d3", "lightgray": "#d3d3d3", "darkgrey": "#5a5a5a", "darkgray": "#5a5a5a",
+       "pink": "#e6a9a0", "gold": "#cfae4f", "salmon": "#e08b6e", "sienna": "#a0522d", "terracotta": "#c06a45", "khaki": "#c3b091"}
+
+
+def parse_colour(v):
+    if not v:
+        return None
+    v = v.strip().lower().replace(" ", "")
+    v = CSS.get(v, v)
+    if v.startswith("#") and len(v) in (4, 7):
+        if len(v) == 4:
+            v = "#" + "".join(c * 2 for c in v[1:])
+        try:
+            return int(v[1:], 16)
+        except ValueError:
+            return None
+    return None
+
+
+def s3db(t):
+    """Simple 3D Buildings tags: heights, roof shape and colours."""
+    mh = parse_num(t.get("min_height"))
+    if mh is None and t.get("building:min_level"):
+        lv = parse_num(t.get("building:min_level"))
+        mh = lv * 3.2 if lv is not None else None
+    return {"h3": parse_height(t), "mh": mh or 0.0, "roof": ROOF_SHAPES.get(t.get("roof:shape", "flat"), 0),
+            "roofh": parse_num(t.get("roof:height")), "wcol": parse_colour(t.get("building:colour")), "rcol": parse_colour(t.get("roof:colour"))}
+
+
 def read_osm(pbf: Path):
     import osmium
     from osmium.filter import KeyFilter, EntityFilter
@@ -265,8 +330,9 @@ def read_osm(pbf: Path):
     def in_box(lat, lon):
         return b[0] <= lat <= b[2] and b[1] <= lon <= b[3]
 
-    out = {"rock": [], "buildings": [], "areas": [], "roads": [], "rails": {}, "trees": [], "tree_rows": [], "routes": [], "places": [], "coast": []}
-    keys = ("building", "building:part", "historic", "highway", "railway", "landuse", "leisure", "natural", "amenity", "place", "area:highway", "aeroway", "route", "water")
+    out = {"rock": [], "parts": [], "props": [], "fountains": [], "walls": [], "steps": [], "footways": [], "peaks": [], "cliffs": [], "buildings": [], "areas": [], "roads": [], "rails": {}, "trees": [], "tree_rows": [], "routes": [], "places": [], "coast": []}
+    keys = ("building", "building:part", "historic", "highway", "railway", "landuse", "leisure", "natural", "amenity", "place", "area:highway", "aeroway", "route", "water",
+            "man_made", "tourism", "shop", "barrier")
     fp = osmium.FileProcessor(str(pbf)).with_locations().with_areas().with_filter(KeyFilter(*keys))
     for o in fp:
         t = o.tags
@@ -277,6 +343,10 @@ def read_osm(pbf: Path):
             nat = t.get("natural")
             if nat == "tree":
                 out["trees"].append((loc.lat, loc.lon, t.get("leaf_type", ""), t.get("species", "") or t.get("genus", "")))
+            elif nat == "peak" and parse_num(t.get("ele")):
+                out["peaks"].append((loc.lat, loc.lon, parse_num(t.get("ele")), t.get("name:en") or t.get("name", "")))
+            elif in_core(loc.lat, loc.lon) and (kind := prop_kind(t)) is not None:
+                out["props"].append((kind, loc.lat, loc.lon, parse_num(t.get("direction")) or 0.0))
             elif t.get("place") in ("suburb", "neighbourhood", "quarter"):
                 out["places"].append({"name": t.get("name", ""), "en": t.get("name:en", ""), "kind": t.get("place"), "lat": loc.lat, "lon": loc.lon})
         elif o.is_way():
@@ -301,6 +371,15 @@ def read_osm(pbf: Path):
                 out["rails"][o.id] = {"kind": rw, "coords": coords, "ids": [n.ref for n in nodes], "tunnel": tunnel}
             if t.get("natural") == "tree_row":
                 out["tree_rows"].append(coords)
+            if t.get("natural") == "cliff":
+                out["cliffs"].append(coords)
+            if in_core(*coords[0]):
+                if t.get("barrier") in ("wall", "retaining_wall"):
+                    out["walls"].append(coords)
+                elif hw == "steps":
+                    out["steps"].append(coords)
+                elif hw in ("footway", "path", "pedestrian") and t.get("area") != "yes":
+                    out["footways"].append(coords)
         elif o.is_area():
             try:
                 rings = [[(n.lat, n.lon) for n in ring] for ring in o.outer_rings()]
@@ -317,12 +396,17 @@ def read_osm(pbf: Path):
             if ROCK[0] <= lat <= ROCK[2] and ROCK[1] <= lon <= ROCK[3] and ("building" in t or "building:part" in t or t.get("historic") == "ruins"):
                 out["rock"].append({"rings": rings, "part": "building:part" in t, "building": "building" in t, "h": parse_height(t),
                                     "mh": parse_num(t.get("min_height")), "name": t.get("name:en") or t.get("name", "")})
+            if t.get("amenity") == "fountain" and in_core(lat, lon):
+                out["fountains"].append(rings)
+            s3 = s3db(t)
+            if "building:part" in t and "building" not in t and in_core(lat, lon) and t.get("building:part") not in ("no",):
+                out["parts"].append({"id": o.id, "rings": rings, "name": t.get("name:en") or t.get("name", ""), **s3})
             if "building" in t and t.get("building") not in ("no", "construction", "demolished", "proposed"):
                 h = parse_height(t)
                 bt = t.get("building")
                 if bt == "yes":
                     bt = t.get("amenity") or t.get("tourism") or t.get("historic") or "yes"
-                out["buildings"].append({"id": o.id, "rings": rings, "h": h, "type": bt, "name": t.get("name:en") or t.get("name", ""), "historic": "historic" in t})
+                out["buildings"].append({"id": o.id, "rings": rings, "h": h, "type": bt, "name": t.get("name:en") or t.get("name", ""), "historic": "historic" in t, **s3})
             for (k, v), cls in GREEN.items():
                 if t.get(k) == v:
                     out["areas"].append((cls, rings, holes))
@@ -376,7 +460,7 @@ def bake_buildings(osm, terrain: Terrain, stats):
             if poly.area < 6:
                 continue
             if max(abs(cx), abs(cz)) <= CORE:
-                core.append((poly, h, kind, bld["id"]))
+                core.append((poly, h, kind, bld["id"], bld))
                 if bld["name"] and kind in (1, 2, 3) and poly.area > 400:
                     named.append({"name": bld["name"], "x": round(cx), "z": round(cz), "h": round(h)})
             else:
@@ -385,17 +469,88 @@ def bake_buildings(osm, terrain: Terrain, stats):
     log(f"buildings: core {len(core)}, mid {sum(len(v) for v in mid.values())} (before merge)")
 
     tile_of = lambda x, z: min(63, max(0, int((z + MID) // TILE))) * 64 + min(63, max(0, int((x + MID) // TILE)))
+
+    # Simple 3D Buildings: an outline that has building:parts inside is drawn as its parts instead
+    from shapely import STRtree
+    parts = []
+    for prt in osm["parts"]:
+        for ring in prt["rings"]:
+            pts = [to_xz(lat, lon) for lat, lon in ring]
+            if len(pts) < 4:
+                continue
+            pp = Polygon(pts).buffer(0)
+            if pp.is_empty or pp.area < 0.02 or pp.geom_type != "Polygon":  # columns ~1 m², balusters ~0.1 m²
+                continue
+            c = pp.centroid
+            if ax0 <= c.x <= ax1 and az0 <= c.y <= az1:
+                continue  # the rock's own monuments are baked separately
+            parts.append((pp, prt))
+    tree = STRtree([pp.representative_point() for pp, _ in parts]) if parts else None
+
+    def roof_frame(g):
+        """Ridge angle (radians, along the longer side) and the short side of the minimum rotated rectangle."""
+        r = np.asarray(g.minimum_rotated_rectangle.exterior.coords)
+        e1, e2 = r[1] - r[0], r[2] - r[1]
+        l1, l2 = np.hypot(*e1), np.hypot(*e2)
+        long_e = e1 if l1 >= l2 else e2
+        return float(np.arctan2(long_e[1], long_e[0]) % np.pi), float(min(l1, l2))
+
+    def resolve(h, mh, roof, roofh, short):
+        """Split a total height into walls and a roof (S3DB: height is the top of the roof)."""
+        if roof == 0:
+            return h, 0.0
+        if roofh is None:
+            roofh = {1: 0.29, 2: 0.25, 3: 0.35, 4: 0.15, 5: 0.5, 6: 0.5}[roof] * short
+            roofh = min(roofh, 14.0 if roof == 5 else 9.0)
+        roofh = max(0.0, min(roofh, max(0.5, (h - mh) * 0.8)))
+        return h, roofh
+
     # lod: 0 = full detail only (near), 1 = merged block only (far), 2 = merged and shown at every distance
-    outs = []  # (exterior coords ndarray, h, kind, seed, tile, lod)
+    outs = []
     core_tiles = defaultdict(list)
-    for poly, h, kind, bid in core:
+    n_parts = 0
+    roof_count = defaultdict(int)
+
+    def emit(g, h, kind, seed, lod, mh=0.0, roof=0, roofh=None, wcol=None, rcol=None):
+        c = g.centroid
+        ridge, short = roof_frame(g)
+        h, roofh = resolve(h, mh, roof, roofh, short)
+        roof_count[roof] += 1
+        outs.append({"pts": np.asarray(g.exterior.coords)[:-1], "h": h, "kind": kind, "seed": seed, "tile": tile_of(c.x, c.y), "lod": lod,
+                     "mh": mh, "roof": roof, "roofh": roofh, "wcol": wcol, "rcol": rcol, "ridge": ridge})
+
+    used_parts = set()
+    for poly, h, kind, bid, bld in core:
+        inside = []
+        if tree is not None:
+            inside = [int(i) for i in tree.query(poly, predicate="contains")]
         p = simplify(poly, 0.25)
         for g in getattr(p, "geoms", [p]):
-            if isinstance(g, Polygon) and g.area >= 6:
-                c = g.centroid
-                outs.append((np.asarray(g.exterior.coords)[:-1], h, kind, hash01(bid), tile_of(c.x, c.y), 0))
+            if not (isinstance(g, Polygon) and g.area >= 6):
+                continue
+            c = g.centroid
+            if inside:
+                # parts replace the outline up close; the far block keeps the tallest part's height
+                hmax = max([h] + [parts[i][1]["h3"] or 0 for i in inside])
+                core_tiles[tile_of(c.x, c.y)].append((g, hmax))
+                continue
+            emit(g, h, kind, hash01(bid), 0, 0.0, bld.get("roof", 0), bld.get("roofh"), bld.get("wcol"), bld.get("rcol"))
+            core_tiles[tile_of(c.x, c.y)].append((g, h))
+        used_parts.update(inside)
+    for i, (pp, prt) in enumerate(parts):
+        c = pp.centroid
+        if max(abs(c.x), abs(c.y)) > CORE + 100:
+            continue
+        h = prt["h3"] if prt["h3"] and prt["h3"] > 0.5 else (prt["mh"] + 3.2)
+        mh = max(0.0, min(prt["mh"], h - 0.3))
+        g = pp if pp.area < 1 else simplify(pp, 0.05 if pp.area < 20 else 0.15)
+        if isinstance(g, Polygon) and g.area >= 0.02:
+            emit(g, float(min(h, 250)), 1, hash01(prt["id"]), 0, float(mh), prt["roof"], prt["roofh"], prt["wcol"], prt["rcol"])
+            n_parts += 1
+            if i not in used_parts:
                 core_tiles[tile_of(c.x, c.y)].append((g, h))
     n_core = len(outs)
+    log(f"buildings: {n_parts} building:parts, roof shapes {dict(roof_count)}")
 
     def merged(items, lod, key):
         """Neighbours of similar height fused into block-sized masses."""
@@ -410,8 +565,7 @@ def bake_buildings(osm, terrain: Terrain, stats):
                     continue
                 sp = simplify(piece, 2.0)
                 if isinstance(sp, Polygon) and len(sp.exterior.coords) >= 4:
-                    c = sp.centroid
-                    outs.append((np.asarray(sp.exterior.coords)[:-1], h, 0, hash01((key * 7919 + len(outs)) & 0xFFFFFF), tile_of(c.x, c.y), lod))
+                    emit(sp, h, 0, hash01((key * 7919 + len(outs)) & 0xFFFFFF), lod)
 
     for t, items in core_tiles.items():
         merged(items, 1, t)
@@ -419,21 +573,34 @@ def bake_buildings(osm, terrain: Terrain, stats):
         merged([(p, h) for p, h, _ in items], 2, key[0] * 100 + key[1])
     log(f"buildings: {n_core} core + {len(outs) - n_core} merged blocks (LOD)")
 
+    def rgb565(c):
+        if c is None:
+            return 0
+        r, g, b = (c >> 16) & 255, (c >> 8) & 255, c & 255
+        return max(1, ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3))
+
     # pack: per building count, height (dm), base elevation (dm), kind, seed; vertices as int16 deltas at 0.5 m
-    cnt = np.array([len(o[0]) for o in outs], np.uint16)
-    hh = np.array([round(o[1] * 10) for o in outs], np.uint16)
-    kinds = np.array([o[2] for o in outs], np.uint8)
-    seed = np.array([int(o[3] * 255) for o in outs], np.uint8)
-    tiles = np.array([o[4] for o in outs], np.uint16)
-    lods = np.array([o[5] for o in outs], np.uint8)
-    allpts = np.concatenate([o[0] for o in outs])
+    cnt = np.array([len(o["pts"]) for o in outs], np.uint16)
+    hh = np.array([round(o["h"] * 10) for o in outs], np.uint16)
+    kinds = np.array([o["kind"] for o in outs], np.uint8)
+    seed = np.array([int(o["seed"] * 255) for o in outs], np.uint8)
+    tiles = np.array([o["tile"] for o in outs], np.uint16)
+    lods = np.array([o["lod"] for o in outs], np.uint8)
+    minh = np.array([round(o["mh"] * 10) for o in outs], np.uint16)
+    roofs = np.array([o["roof"] for o in outs], np.uint8)
+    roofh = np.array([round(o["roofh"] * 10) for o in outs], np.uint16)
+    ridge = np.array([round(o["ridge"] / np.pi * 255) for o in outs], np.uint8)
+    wcol = np.array([rgb565(o["wcol"]) for o in outs], np.uint16)
+    rcol = np.array([rgb565(o["rcol"]) for o in outs], np.uint16)
+    allpts = np.concatenate([o["pts"] for o in outs])
     q = np.round(allpts * 2).astype(np.int32)
     starts = np.concatenate([[0], np.cumsum(cnt.astype(np.int64))[:-1]])
     base = np.round(np.minimum.reduceat(terrain.at(allpts[:, 0], allpts[:, 1]), starts) * 10)
     d = np.diff(q, axis=0, prepend=q[:1] * 0)
     d[starts] = q[starts]  # absolute first vertex, deltas after
     assert np.abs(d).max() < 32767
-    size = write_pack("buildings.bin.gz", {"cnt": cnt, "h": hh, "base": base.astype(np.int16), "kind": kinds, "seed": seed, "tile": tiles, "lod": lods, "xz": d.astype(np.int16).ravel()},
+    size = write_pack("buildings.bin.gz", {"cnt": cnt, "h": hh, "base": base.astype(np.int16), "kind": kinds, "seed": seed, "tile": tiles, "lod": lods,
+                       "minh": minh, "roof": roofs, "roofh": roofh, "ridge": ridge, "wcol": wcol, "rcol": rcol, "xz": d.astype(np.int16).ravel()},
                       {"q": 0.5, "core": n_core, "tile": TILE, "mid": MID})
     stats["buildings"] = n_core + int((lods == 2).sum())
     stats["buildings_osm"] = len(core) + sum(len(v) for v in mid.values())
@@ -497,9 +664,9 @@ def bake_monuments(osm, terrain: Terrain):
 COL = {
     "land": (204, 215, 227), "res": (204, 215, 227), "com": (200, 211, 224), "ind": (196, 205, 216), "campus": (207, 217, 228),
     "park": (157, 184, 138), "grass": (166, 191, 146), "pitch": (146, 178, 126), "wood": (134, 168, 108), "scrub": (163, 184, 140),
-    "cemetery": (160, 186, 144), "rock": (205, 187, 152), "bare": (210, 214, 214), "paved": (210, 219, 229), "plaza": (218, 226, 234),
+    "cemetery": (160, 186, 144), "rock": (205, 187, 152), "bare": (210, 214, 214), "paved": (210, 219, 229), "plaza": (232, 230, 222),
     "water": (127, 169, 201), "pool": (140, 190, 215), "sea": (120, 163, 196),
-    "road": (204, 215, 227), "road_major": (214, 223, 233), "casing": (204, 215, 227), "foot": (204, 215, 227), "rail": (190, 199, 210),
+    "road": (204, 215, 227), "road_major": (214, 223, 233), "casing": (204, 215, 227), "foot": (222, 226, 230), "rail": (190, 199, 210), "steps": (238, 234, 224), "stepline": (196, 190, 178), "wall": (176, 172, 164),
 }
 AREA_ORDER = ["res", "com", "ind", "campus", "bare", "paved", "cemetery", "scrub", "grass", "wood", "park", "pitch", "rock", "plaza", "water", "pool"]
 
@@ -543,7 +710,7 @@ def bake_ground(osm, stats):
 
     sea = sea_polygon(osm)
     sizes = 0
-    for name, half, px, minor in (("ground_far.png", EXT, 4096, False), ("ground_core.png", 2048, 4096, True)):
+    for name, half, px, minor in (("ground_far.png", EXT, 4096, False), ("ground_core.png", 2048, 6144, True)):
         s = px / (2 * half)
         img = Image.new("RGB", (px, px), COL["land"])
         dr = ImageDraw.Draw(img)
@@ -585,10 +752,23 @@ def bake_ground(osm, stats):
                     dr.line([P(*p) for p in coords], fill=COL["casing"], width=max(1, round((w + 2.5) * s)), joint="curve")
                 else:
                     dr.line([P(*p) for p in coords], fill=COL["road_major"] if hw in MAJOR else COL["road"], width=max(1, round(w * s)), joint="curve")
+        if minor:
+            # squares and their furniture of the ground: footpaths, marble steps, low walls, fountain basins
+            for coords in osm["footways"]:
+                dr.line([P(*p) for p in coords], fill=COL["foot"], width=max(1, round(2.2 * s)), joint="curve")
+            for coords in osm["steps"]:
+                dr.line([P(*p) for p in coords], fill=COL["stepline"], width=max(2, round(4.2 * s)))
+                dr.line([P(*p) for p in coords], fill=COL["steps"], width=max(1, round(3.0 * s)))
+            for coords in osm["walls"]:
+                dr.line([P(*p) for p in coords], fill=COL["wall"], width=max(1, round(0.8 * s)))
+            for rings in osm["fountains"]:
+                for ring in rings:
+                    if len(ring) >= 3:
+                        dr.polygon([P(*p) for p in ring], fill=COL["pool"], outline=COL["stepline"])
         for r in osm["rails"].values():
             if not r["tunnel"]:
                 dr.line([P(*p) for p in r["coords"]], fill=COL["rail"], width=max(1, round(3 * s)))
-        q = img.quantize(colors=64, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+        q = img.quantize(colors=96, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
         q.save(OUT / name, optimize=True)
         size = (OUT / name).stat().st_size
         log(f"wrote {name}: {size / 1e6:.2f} MB ({px}px over {2 * half / 1000:.1f} km)")
@@ -672,7 +852,16 @@ def write_terrain(xs, h, sea):
     if sea is not None:
         m = contains_xy(sea, X.ravel(), Z.ravel()).reshape(X.shape)
         hh[m] = np.minimum(hh[m], -1.5)
-    return write_pack("terrain.bin.gz", {"h": np.round(hh * 10).astype(np.int16)}, {"n": len(xs), "ext": EXT, "step": GRID})
+    size = write_pack("terrain.bin.gz", {"h": np.round(hh * 10).astype(np.int16)}, {"n": len(xs), "ext": EXT, "step": GRID})
+    # a 5 m grid for the centre (bicubic from the 20 m one), so slopes and summits stay sharp up close
+    from scipy import ndimage
+
+    half, step = 2048, 5
+    n = int(2 * half / step) + 1
+    fx = (np.linspace(-half, half, n) + EXT) / GRID
+    FX, FZ = np.meshgrid(fx, fx)
+    fine = ndimage.map_coordinates(hh, [FZ, FX], order=3, mode="nearest")
+    return size + write_pack("terrain_core.bin.gz", {"h": np.round(fine * 10).astype(np.int16)}, {"n": n, "ext": half, "step": step})
 
 
 # --- metro / tram from GTFS + OSM -----------------------------------------
@@ -832,6 +1021,27 @@ def bake_rails(osm):
     return write_json("rails.json.gz", lines)
 
 
+def bake_props(osm, terrain: Terrain):
+    """Street furniture in the core: lamps, benches, flagpoles, fountains, kiosks, artworks/memorials, metro entrances."""
+    from shapely import Polygon
+
+    items = [(k, *to_xz(lat, lon), d) for k, lat, lon, d in osm["props"]]
+    for rings in osm["fountains"]:  # fountain areas: one prop at the centre, sized from the basin
+        for ring in rings:
+            if len(ring) >= 4:
+                g = Polygon([to_xz(*p) for p in ring])
+                if g.is_valid and g.area > 4:
+                    c = g.centroid
+                    items.append((3, c.x, c.y, min(255, (g.area / np.pi) ** 0.5 * 4)))
+    arr = np.array(items, np.float32) if items else np.zeros((0, 4), np.float32)
+    arr = arr[(np.abs(arr[:, 1]) <= CORE + 200) & (np.abs(arr[:, 2]) <= CORE + 200)]
+    y = terrain.at(arr[:, 1], arr[:, 2])
+    counts = {n: int((arr[:, 0] == k).sum()) for k, n in enumerate(["lamp", "bench", "flag", "fountain", "kiosk", "art", "metro"])}
+    log(f"props: {counts}")
+    return write_pack("props.bin.gz", {"k": arr[:, 0].astype(np.uint8), "x": np.round(arr[:, 1] * 2).astype(np.int16), "z": np.round(arr[:, 2] * 2).astype(np.int16),
+                                       "y": np.round(y * 10).astype(np.int16), "d": np.round(arr[:, 3]).astype(np.uint8)}, {"q": 0.5, "counts": counts})
+
+
 def bake_places(osm, named):
     places = []
     for p in osm["places"]:
@@ -895,6 +1105,7 @@ def main():
     sizes += bake_rails(osm)
     sizes += bake_metro(osm, terrain, stats)
     sizes += bake_places(osm, named)
+    sizes += bake_props(osm, terrain)
     sizes += bake_inset()
 
     meta = {"center": CENTER, "ext": EXT, "mid": MID, "core": CORE, "grid": GRID, "ground": {"far": EXT, "core": 2048},
