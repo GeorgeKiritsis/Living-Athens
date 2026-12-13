@@ -17,7 +17,7 @@
   37.9725,
   23.729
  ],
- "generated": "2026-12-13T16:16:09Z",
+ "generated": "2026-12-13T16:40:15Z",
  "stats": {
   "roads": 84376,
   "buildings": 103290,
@@ -27,5 +27,5 @@
   "trees_rows": 4899,
   "metro_lines": 5
  },
- "bytes": 6659712
+ "bytes": 5698426
 }

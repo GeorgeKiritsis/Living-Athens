@@ -50,8 +50,11 @@ GTFS_URL = "https://data.gov.gr/dataset/4e897a75-975a-4ce7-af65-f32ea01f93b9/res
 LAND_URL = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_land.geojson"
 DEM_URL = "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N{lat:02d}_00_E{lon:03d}_00_DEM/Copernicus_DSM_COG_10_N{lat:02d}_00_E{lon:03d}_00_DEM.tif"
 
-# Acropolis summit: OSM footprints here are replaced by hand-built temples in the client.
+# Acropolis summit: ordinary building extrusion skips it; its monuments are baked separately from their OSM parts.
 ACROPOLIS = (37.9705, 23.7237, 37.9725, 23.7290)
+ROCK = (37.9703, 23.7232, 37.9728, 23.7285)  # plateau box for the full-detail monuments
+ROCK_TOP_MIN = 131.0  # metres: monuments at or above this stand on the plateau
+TILE = 350  # metres per LOD tile
 
 # --- geo -------------------------------------------------------------------
 _p = math.radians(CENTER[0])
@@ -231,6 +234,13 @@ def parse_height(t) -> float | None:
     return None
 
 
+def parse_num(v):
+    try:
+        return float(str(v).replace("m", "").replace(",", ".").strip())
+    except (TypeError, ValueError):
+        return None
+
+
 def hash01(i: int) -> float:
     i = (i * 2654435761) & 0xFFFFFFFF
     i ^= i >> 15
@@ -255,8 +265,8 @@ def read_osm(pbf: Path):
     def in_box(lat, lon):
         return b[0] <= lat <= b[2] and b[1] <= lon <= b[3]
 
-    out = {"buildings": [], "areas": [], "roads": [], "rails": {}, "trees": [], "tree_rows": [], "routes": [], "places": [], "coast": []}
-    keys = ("building", "highway", "railway", "landuse", "leisure", "natural", "amenity", "place", "area:highway", "aeroway", "route", "water")
+    out = {"rock": [], "buildings": [], "areas": [], "roads": [], "rails": {}, "trees": [], "tree_rows": [], "routes": [], "places": [], "coast": []}
+    keys = ("building", "building:part", "historic", "highway", "railway", "landuse", "leisure", "natural", "amenity", "place", "area:highway", "aeroway", "route", "water")
     fp = osmium.FileProcessor(str(pbf)).with_locations().with_areas().with_filter(KeyFilter(*keys))
     for o in fp:
         t = o.tags
@@ -304,6 +314,9 @@ def read_osm(pbf: Path):
             holes = []
             for ring in o.outer_rings():
                 holes += [[(n.lat, n.lon) for n in inner] for inner in o.inner_rings(ring)]
+            if ROCK[0] <= lat <= ROCK[2] and ROCK[1] <= lon <= ROCK[3] and ("building" in t or "building:part" in t or t.get("historic") == "ruins"):
+                out["rock"].append({"rings": rings, "part": "building:part" in t, "building": "building" in t, "h": parse_height(t),
+                                    "mh": parse_num(t.get("min_height")), "name": t.get("name:en") or t.get("name", "")})
             if "building" in t and t.get("building") not in ("no", "construction", "demolished", "proposed"):
                 h = parse_height(t)
                 bt = t.get("building")
@@ -371,17 +384,23 @@ def bake_buildings(osm, terrain: Terrain, stats):
                 mid[key].append((poly, h, kind))
     log(f"buildings: core {len(core)}, mid {sum(len(v) for v in mid.values())} (before merge)")
 
-    outs = []  # (exterior coords ndarray, h, kind, seed)
+    tile_of = lambda x, z: min(63, max(0, int((z + MID) // TILE))) * 64 + min(63, max(0, int((x + MID) // TILE)))
+    # lod: 0 = full detail only (near), 1 = merged block only (far), 2 = merged and shown at every distance
+    outs = []  # (exterior coords ndarray, h, kind, seed, tile, lod)
+    core_tiles = defaultdict(list)
     for poly, h, kind, bid in core:
         p = simplify(poly, 0.25)
         for g in getattr(p, "geoms", [p]):
             if isinstance(g, Polygon) and g.area >= 6:
-                outs.append((np.asarray(g.exterior.coords)[:-1], h, kind, hash01(bid)))
+                c = g.centroid
+                outs.append((np.asarray(g.exterior.coords)[:-1], h, kind, hash01(bid), tile_of(c.x, c.y), 0))
+                core_tiles[tile_of(c.x, c.y)].append((g, h))
     n_core = len(outs)
-    # Outside the core, merge neighbours of similar height into block-sized masses.
-    for key, items in mid.items():
+
+    def merged(items, lod, key):
+        """Neighbours of similar height fused into block-sized masses."""
         groups = defaultdict(list)
-        for poly, h, kind in items:
+        for poly, h in items:
             groups[int(h // 7)].append((poly, h))
         for _, g in groups.items():
             u = union_all([p.buffer(1.2, join_style="mitre") for p, _ in g]).buffer(-1.2, join_style="mitre")
@@ -389,37 +408,98 @@ def bake_buildings(osm, terrain: Terrain, stats):
             for piece in getattr(u, "geoms", [u]):
                 if not isinstance(piece, Polygon) or piece.area < 60:
                     continue
-                s = simplify(piece, 2.0)
-                if isinstance(s, Polygon) and len(s.exterior.coords) >= 4:
-                    outs.append((np.asarray(s.exterior.coords)[:-1], h, 0, hash01(hash(key) & 0xFFFF + len(outs))))
-    log(f"buildings: {n_core} core + {len(outs) - n_core} merged mid")
+                sp = simplify(piece, 2.0)
+                if isinstance(sp, Polygon) and len(sp.exterior.coords) >= 4:
+                    c = sp.centroid
+                    outs.append((np.asarray(sp.exterior.coords)[:-1], h, 0, hash01((key * 7919 + len(outs)) & 0xFFFFFF), tile_of(c.x, c.y), lod))
+
+    for t, items in core_tiles.items():
+        merged(items, 1, t)
+    for key, items in mid.items():
+        merged([(p, h) for p, h, _ in items], 2, key[0] * 100 + key[1])
+    log(f"buildings: {n_core} core + {len(outs) - n_core} merged blocks (LOD)")
 
     # pack: per building count, height (dm), base elevation (dm), kind, seed; vertices as int16 deltas at 0.5 m
-    cnt = np.array([len(c) for c, *_ in outs], np.uint16)
-    hh = np.array([round(h * 10) for _, h, _, _ in outs], np.uint16)
-    kinds = np.array([k for *_, k, _ in outs], np.uint8)
-    seed = np.array([int(s * 255) for *_, s in outs], np.uint8)
-    allpts = np.concatenate([c for c, *_ in outs])
+    cnt = np.array([len(o[0]) for o in outs], np.uint16)
+    hh = np.array([round(o[1] * 10) for o in outs], np.uint16)
+    kinds = np.array([o[2] for o in outs], np.uint8)
+    seed = np.array([int(o[3] * 255) for o in outs], np.uint8)
+    tiles = np.array([o[4] for o in outs], np.uint16)
+    lods = np.array([o[5] for o in outs], np.uint8)
+    allpts = np.concatenate([o[0] for o in outs])
     q = np.round(allpts * 2).astype(np.int32)
     starts = np.concatenate([[0], np.cumsum(cnt.astype(np.int64))[:-1]])
     base = np.round(np.minimum.reduceat(terrain.at(allpts[:, 0], allpts[:, 1]), starts) * 10)
     d = np.diff(q, axis=0, prepend=q[:1] * 0)
     d[starts] = q[starts]  # absolute first vertex, deltas after
     assert np.abs(d).max() < 32767
-    size = write_pack("buildings.bin.gz", {"cnt": cnt, "h": hh, "base": base.astype(np.int16), "kind": kinds, "seed": seed, "xz": d.astype(np.int16).ravel()},
-                      {"q": 0.5, "core": n_core})
-    stats["buildings"] = len(outs)
+    size = write_pack("buildings.bin.gz", {"cnt": cnt, "h": hh, "base": base.astype(np.int16), "kind": kinds, "seed": seed, "tile": tiles, "lod": lods, "xz": d.astype(np.int16).ravel()},
+                      {"q": 0.5, "core": n_core, "tile": TILE, "mid": MID})
+    stats["buildings"] = n_core + int((lods == 2).sum())
     stats["buildings_osm"] = len(core) + sum(len(v) for v in mid.values())
     return size, named
 
 
+# --- Acropolis monuments (approach from ThreadAI's osm_bake.py) -----------
+def bake_monuments(osm, terrain: Terrain):
+    """Buildings / building:parts on the rock with their real OSM heights, and the plateau as a pedestal."""
+    from shapely import Polygon, Point, unary_union
+    from shapely.prepared import prep
+
+    def ring(poly, tol):
+        p = poly.simplify(tol, preserve_topology=True)
+        if p.geom_type != "Polygon" or p.area < 1:
+            return None
+        return [round(v, 1) for pt in list(p.exterior.coords)[:-1] for v in pt]
+
+    feats = []
+    for f in osm["rock"]:
+        for r in f["rings"]:
+            poly = Polygon([to_xz(*p) for p in r]).buffer(0)
+            if not poly.is_empty and poly.geom_type == "Polygon":
+                feats.append((f, poly))
+    part_pts = [poly.representative_point() for f, poly in feats if f["part"]]
+    monuments = []
+    for f, poly in feats:
+        if not f["part"] and f["building"] and any(poly.contains(p) for p in part_pts):
+            continue  # an outline replaced by its parts (Simple 3D Buildings rule)
+        if not f["part"] and not f["building"]:  # ruins without a building tag: low relief
+            h, mh = 1.2, 0.0
+        else:
+            h = f["h"] or 3.2
+            mh = f["mh"] or 0.0
+        r = ring(poly, 0.15 if f["part"] else 0.4)
+        if not r:
+            continue
+        xs, zs = r[0::2], r[1::2]
+        ground = float(terrain.at(np.array(xs), np.array(zs)).min())
+        monuments.append({"g": round(ground, 2), "h": round(h, 2), "mh": round(mh, 2), "r": r, **({"name": f["name"]} if f["name"] else {})})
+    if not monuments:
+        log("monuments: none found on the rock")
+        return write_json("acropolis.json.gz", {"monuments": [], "rock": None})
+    # The DEM rounds the rock into a hill; give the plateau its cliffs back: the hull of the monuments on top
+    # becomes a pedestal, and those monuments sit on its level top.
+    top_polys = [Polygon(list(zip(m["r"][0::2], m["r"][1::2]))) for m in monuments if m["g"] >= ROCK_TOP_MIN]
+    hull = unary_union(top_polys).convex_hull.buffer(14, join_style=1).simplify(3)
+    rock_top = max(m["g"] for m in monuments) + 3
+    hx, hz = np.array(hull.exterior.coords).T
+    rock_base = float(terrain.at(hx, hz).min()) - 2
+    hp = prep(hull)
+    for m in monuments:
+        if m["g"] >= ROCK_TOP_MIN or hp.contains(Point(m["r"][0], m["r"][1])):
+            m["g"] = round(rock_top, 2)
+    rock = {"r": ring(hull, 1.5), "top": round(rock_top, 1), "base": round(rock_base, 1)}
+    log(f"monuments: {len(monuments)}, rock pedestal {hull.area:.0f} m², {rock_base:.0f}..{rock_top:.0f} m")
+    return write_json("acropolis.json.gz", {"monuments": monuments, "rock": rock})
+
+
 # --- ground map ------------------------------------------------------------
 COL = {
-    "land": (236, 230, 216), "res": (231, 224, 208), "com": (228, 221, 210), "ind": (222, 218, 210), "campus": (232, 226, 210),
-    "park": (174, 210, 112), "grass": (188, 216, 128), "pitch": (150, 200, 110), "wood": (128, 176, 92), "scrub": (178, 190, 128),
-    "cemetery": (184, 206, 150), "rock": (214, 204, 182), "bare": (226, 216, 196), "paved": (220, 216, 208), "plaza": (244, 239, 228),
-    "water": (58, 160, 160), "pool": (90, 190, 200), "sea": (46, 148, 150),
-    "road": (250, 248, 242), "road_major": (255, 250, 236), "casing": (205, 198, 186), "foot": (246, 240, 226), "rail": (150, 140, 132),
+    "land": (204, 215, 227), "res": (204, 215, 227), "com": (200, 211, 224), "ind": (196, 205, 216), "campus": (207, 217, 228),
+    "park": (157, 184, 138), "grass": (166, 191, 146), "pitch": (146, 178, 126), "wood": (134, 168, 108), "scrub": (163, 184, 140),
+    "cemetery": (160, 186, 144), "rock": (205, 187, 152), "bare": (210, 214, 214), "paved": (210, 219, 229), "plaza": (218, 226, 234),
+    "water": (127, 169, 201), "pool": (140, 190, 215), "sea": (120, 163, 196),
+    "road": (204, 215, 227), "road_major": (214, 223, 233), "casing": (204, 215, 227), "foot": (204, 215, 227), "rail": (190, 199, 210),
 }
 AREA_ORDER = ["res", "com", "ind", "campus", "bare", "paved", "cemetery", "scrub", "grass", "wood", "park", "pitch", "rock", "plaza", "water", "pool"]
 
@@ -810,6 +890,7 @@ def main():
     sizes += write_terrain(xs, h, sea)
     s, named = bake_buildings(osm, terrain, stats)
     sizes += s
+    sizes += bake_monuments(osm, terrain)
     sizes += bake_trees(osm, terrain, sea, stats)
     sizes += bake_rails(osm)
     sizes += bake_metro(osm, terrain, stats)
