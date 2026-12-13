@@ -187,6 +187,7 @@ export class App {
   setLayer(id: string, on: boolean) {
     this.registry.setEnabled(id, on);
     if (id === 'aircraft' || id === 'buses' || id === 'metro') this.fleet.enabled[id] = on;
+    if (id === 'metro') this.engine.xray = on ? 1 : 0;
     if (id === 'quakes') { this.hazards.enabled.quakes = on; this.inset.el.hidden = !on; }
     if (id === 'fires') this.hazards.enabled.fires = on;
     if (id === 'radar' || id === 'weather') for (const o of this.extra) if (o.name === 'weather-fx') (o as any).userData.fx.enabled = this.registry.states.get('radar')!.enabled || this.registry.states.get('weather')!.enabled;
@@ -198,7 +199,7 @@ export class App {
       omonia: ['Omonia', 'Ομόνοια'], lycabettus: ['Lycabettus', 'Λυκαβηττός'], parliament: ['Parliament', 'Βουλή'], monastiraki: ['Monastiraki', 'Μοναστηράκι'], city: ['Kolonaki & Lycabettus', 'Κολωνάκι & Λυκαβηττός'], airport: ['Airport approach', 'Προσέγγιση αεροδρομίου'],
     };
     this.viewsPanel.innerHTML = `<h2>${t('views')}</h2><div class="chips">${(Object.keys(VIEWS) as ViewName[]).map((v) => `<button data-view="${v}">${names[v][getLang() === 'el' ? 1 : 0]}</button>`).join('')}</div>`;
-    this.viewsPanel.querySelectorAll<HTMLButtonElement>('button').forEach((b) => (b.onclick = () => { this.following = null; this.engine.flyTo(VIEWS[b.dataset.view as ViewName]); }));
+    this.viewsPanel.querySelectorAll<HTMLButtonElement>('button').forEach((b) => (b.onclick = () => { this.following = null; this.engine.flyTo(VIEWS[b.dataset.view as ViewName], 2600, b.dataset.view !== 'overview' && b.dataset.view !== 'airport'); }));
   }
 
   private renderAbout() {
@@ -227,7 +228,12 @@ export class App {
       const h = this.hazards.pick(this.ray);
       if (h) return this.select({ kind: h.kind, id: h.id, entity: h });
       const lm = this.ray.intersectObjects(this.extra, true).find((x) => x.object.userData.inspect);
-      if (lm) return this.select({ kind: 'landmark', name: lm.object.userData.inspect.name });
+      if (lm) {
+        // fly in on the clicked landmark and circle it once, slowly
+        const p = lm.point, cur = this.engine.getView();
+        this.engine.flyTo({ target: [p.x, p.y, p.z], dist: Math.min(cur.dist, 520), polar: 1.0, azimuth: cur.azimuth }, 2200, true);
+        return this.select({ kind: 'landmark', name: lm.object.userData.inspect.name });
+      }
       this.select(null);
     });
   }

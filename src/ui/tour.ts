@@ -32,7 +32,7 @@ const STEPS: Step[] = [
     title: ['The Acropolis', 'Η Ακρόπολη'],
     body: ['The Parthenon, Erechtheion and Propylaia are modelled by hand and sit on the real rock from the Copernicus elevation model. Everything else is extruded from OpenStreetMap.',
       'Ο Παρθενώνας, το Ερέχθειο και τα Προπύλαια είναι φτιαγμένα στο χέρι πάνω στον πραγματικό βράχο από το μοντέλο εδάφους Copernicus. Όλα τα άλλα προέρχονται από το OpenStreetMap.'],
-    go: ({ engine }) => engine.flyTo({ ...VIEWS.acropolis, dist: 480, azimuth: VIEWS.acropolis.azimuth + 0.6 }, 3200),
+    go: ({ engine }) => engine.flyTo({ ...VIEWS.acropolis, dist: 480, azimuth: VIEWS.acropolis.azimuth + 0.6 }, 3200, true),
   },
   {
     title: ['Metro and tram, by timetable', 'Μετρό και τραμ, με το πρόγραμμα'],
@@ -75,7 +75,7 @@ const STEPS: Step[] = [
     title: ['Weather and sky', 'Καιρός και ουρανός'],
     body: ['Clouds follow the current cloud cover from Open-Meteo and rain falls where the RainViewer radar sees it. The sun and moon are where they really are.',
       'Τα σύννεφα ακολουθούν την τρέχουσα νεφοκάλυψη από το Open-Meteo και η βροχή πέφτει όπου τη βλέπει το ραντάρ RainViewer. Ήλιος και φεγγάρι είναι εκεί που πραγματικά βρίσκονται.'],
-    go: ({ app, engine }) => { app.select(null); engine.flyTo(VIEWS.lycabettus, 3200); },
+    go: ({ app, engine }) => { app.select(null); engine.flyTo(VIEWS.lycabettus, 3200, true); },
   },
   {
     title: ['Earthquakes', 'Σεισμοί'],
