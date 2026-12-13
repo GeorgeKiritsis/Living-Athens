@@ -53,12 +53,12 @@ export async function loadBuildings(heightAt: (x: number, z: number) => number) 
     roofCol.setHex(KIND_ROOF[kd] ?? ROOFS[(s >> 3) % ROOFS.length]);
     const tag = kd === 2 || kd === 5 || kd === 7 ? 0 : (s | 1); // alpha channel: window seed (0 = no windows)
     // ring orientation: in x-east/z-south, area > 0 means clockwise when seen from above
-    const ccw = area < 0;
+    const ccw = area > 0;
     for (let i = 0; i < n; i++) {
       const a = ccw ? i : n - 1 - i, c = ccw ? (i + 1) % n : (n - 2 - i + n) % n;
       const ax = xz[(start + a) * 2], az = xz[(start + a) * 2 + 1], bx = xz[(start + c) * 2], bz = xz[(start + c) * 2 + 1];
       const ex = bx - ax, ez = bz - az, len = Math.hypot(ex, ez) || 1, nx = ez / len, nz = -ex / len;
-      buf.pos.push(ax, y0, az, bx, y0, bz, bx, y1, bz, ax, y0, az, bx, y1, bz, ax, y1, az);
+      buf.pos.push(ax, y0, az, bx, y1, bz, bx, y0, bz, ax, y0, az, ax, y1, az, bx, y1, bz);
       for (let v = 0; v < 6; v++) { buf.nor.push(nx, 0, nz); buf.col.push(col.r, col.g, col.b, tag / 255); }
     }
     contour.length = 0;
@@ -68,7 +68,7 @@ export async function loadBuildings(heightAt: (x: number, z: number) => number) 
       // keep the roof facing up regardless of the triangulator's winding
       const [p, q2, r] = t;
       const cross = (contour[q2].x - contour[p].x) * (contour[r].y - contour[p].y) - (contour[q2].y - contour[p].y) * (contour[r].x - contour[p].x);
-      const order = cross > 0 ? [p, q2, r] : [p, r, q2];
+      const order = cross > 0 ? [p, r, q2] : [p, q2, r]; // y-up face normal is minus the 2D cross in x/z
       for (const v of order) { buf.pos.push(contour[v].x, y1, contour[v].y); buf.nor.push(0, 1, 0); buf.col.push(roofCol.r, roofCol.g, roofCol.b, 0); }
     }
   }
@@ -110,12 +110,20 @@ export function buildingMaterial() {
           cell = vec2(floor(u / 3.4), floor(fl));
           vec2 f = vec2(fract(u / 3.4), fract(fl));
           win = step(0.22, f.x) * step(f.x, 0.78) * step(0.32, f.y) * step(f.y, 0.82);
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.47, 0.52), win * 0.55);
+          // fade the pattern out before it aliases into noise in the distance
+          float fw = max(fwidth(u / 3.4), fwidth(fl));
+          win *= 1.0 - smoothstep(0.12, 0.35, fw);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.45, 0.5, 0.55), win * 0.5);
         }`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        if (vTag > 0.0 && abs(vWN.y) < 0.5) {
+          // far away, lit windows blend into a warm glow instead of vanishing
+          float far = 1.0 - smoothstep(0.12, 0.35, max(fwidth(dot(vWP.xz, vec2(-vWN.z, vWN.x)) / 3.4), fwidth(vWP.y / 3.2)));
+          totalEmissiveRadiance += vec3(1.0, 0.7, 0.4) * uLamps * 0.09 * (1.0 - far);
+        }
         if (win > 0.0) {
           float r = hh(cell + vTag * 97.0);
-          totalEmissiveRadiance += vec3(1.0, 0.72, 0.42) * win * step(0.58, r) * uLamps * (0.6 + 0.6 * r);
+          totalEmissiveRadiance += vec3(1.0, 0.72, 0.42) * win * step(0.7, r) * uLamps * (0.5 + 0.7 * r);
         }`);
   };
   return mat;
