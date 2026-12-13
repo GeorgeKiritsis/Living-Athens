@@ -102,8 +102,8 @@ export class Terrain {
         // the Acropolis rock floodlit at night: warm light on the cliffs, strongest just under the rim
         .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
           float ad = length(vXZ - uAcro.xy);
-          float band = smoothstep(uAcro.z + 90.0, uAcro.z + 10.0, ad) * smoothstep(uAcro.w - 75.0, uAcro.w - 8.0, vY);
-          totalEmissiveRadiance += vec3(1.0, 0.66, 0.32) * diffuseColor.rgb * band * uAcroGlow * 0.55 * smoothstep(uAcro.w - 30.0, uAcro.w - 2.0, vY);`)
+          float band = smoothstep(uAcro.z + 110.0, uAcro.z + 20.0, ad) * smoothstep(uAcro.w - 95.0, uAcro.w - 20.0, vY);
+          totalEmissiveRadiance += vec3(1.0, 0.66, 0.32) * diffuseColor.rgb * band * uAcroGlow * mix(0.45, 0.9, smoothstep(uAcro.w - 60.0, uAcro.w - 10.0, vY));`)
         // the map fades into the haze at its edge instead of stopping in mid-air
         .replace('#include <fog_fragment>', `#include <fog_fragment>
           #ifdef USE_FOG
