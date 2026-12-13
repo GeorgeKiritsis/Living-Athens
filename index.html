@@ -10,8 +10,31 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=Newsreader:opsz,wght@6..72,500&display=swap" rel="stylesheet" />
+  <style>
+    #loader { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+      background: radial-gradient(120% 90% at 50% 40%, #1d232c, #0c0f13); color: #eef0f2; font-family: 'Instrument Sans', system-ui, sans-serif; transition: opacity 0.9s ease; }
+    #loader.done { opacity: 0; pointer-events: none; }
+    #loader .logo { filter: drop-shadow(0 8px 24px rgba(0,0,0,0.5)); animation: float 3s ease-in-out infinite; }
+    #loader h1 { margin: 4px 0 6px; font: 500 30px 'Newsreader', Georgia, serif; letter-spacing: 0.01em; }
+    #loader .bar { width: min(320px, 70vw); height: 4px; border-radius: 99px; background: rgba(255,255,255,0.1); overflow: hidden; }
+    #loader .bar i { display: block; height: 100%; width: 0; border-radius: inherit; background: linear-gradient(90deg, #c9a956, #f0d98a); transition: width 0.45s ease; }
+    #loader .step { margin: 0; font-size: 13px; color: #a9b0b8; min-height: 1.2em; }
+    @keyframes float { 50% { transform: translateY(-5px); } }
+  </style>
 </head>
 <body>
+  <div id="loader" role="status" aria-live="polite">
+    <svg class="logo" viewBox="0 0 64 64" width="84" height="84" aria-hidden="true">
+      <rect width="64" height="64" rx="14" fill="#12161c"/>
+      <path d="M12 47h40M15 42h34" stroke="#f0d98a" stroke-width="3" stroke-linecap="round"/>
+      <path d="M15 22h34L32 12z" fill="#f0d98a"/>
+      <path d="M19 25v15M26 25v15M33 25v15M40 25v15M46 25v15" stroke="#f2ead8" stroke-width="3" stroke-linecap="round"/>
+      <circle cx="51" cy="13" r="4" fill="#6fd39a"/>
+    </svg>
+    <h1>Living Athens</h1>
+    <div class="bar"><i></i></div>
+    <p class="step">Loading…</p>
+  </div>
   <canvas id="c"></canvas>
   <div id="ui"></div>
   <script type="module" src="/src/main.ts"></script>

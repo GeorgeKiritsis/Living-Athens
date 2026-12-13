@@ -26,20 +26,46 @@ const params = new URLSearchParams(location.search);
 const lowEnd = matchMedia('(max-width: 720px)').matches || (navigator.hardwareConcurrency ?? 8) <= 4;
 const quality = params.get('q') === 'low' || (lowEnd && params.get('q') !== 'high') ? 'low' : 'high';
 
+/** The loading screen: steps as the city is built, then it fades away. */
+const loader = {
+  set(frac: number, text: string) {
+    const el = document.getElementById('loader');
+    if (!el) return;
+    (el.querySelector('.bar i') as HTMLElement).style.width = `${Math.round(frac * 100)}%`;
+    el.querySelector('.step')!.textContent = text;
+  },
+  done() {
+    const el = document.getElementById('loader');
+    if (!el) return;
+    el.classList.add('done');
+    setTimeout(() => el.remove(), 1000);
+  },
+};
+/** Count a promise towards the bar when it settles. */
+function step<T>(p: Promise<T>, share: number, text: string, acc: { v: number }): Promise<T> {
+  return p.then((r) => { acc.v += share; loader.set(acc.v, text); return r; });
+}
+
 async function boot() {
+  const acc = { v: 0.03 };
+  loader.set(acc.v, 'Reading the map…');
   const canvas = document.getElementById('c') as HTMLCanvasElement;
   const engine = new Engine(canvas, quality);
   const app: Record<string, any> = { engine, ready: false, THREE };
   (window as any).__athens = app;
 
   const meta = await (await fetch(dataUrl('meta.json'))).json();
-  const terrain = await Terrain.load(engine.renderer, meta);
+  loader.set(0.08, 'Shaping the hills…');
+  const terrain = await step(Terrain.load(engine.renderer, meta), 0.17, 'Building the city…', acc);
   engine.scene.add(terrain.group);
   const heightAt = (x: number, z: number) => terrain.heightAt(x, z);
   engine.groundAt = heightAt;
   // preset views look at the (exaggerated) ground, not a fixed height
   for (const v of Object.values(VIEWS)) v.target[1] = heightAt(v.target[0], v.target[2]) + 25;
-  const [bld, trees, acro, props, marks, pois] = await Promise.all([loadBuildings(), loadTrees(), buildAcropolis(heightAt), loadProps(), loadLandmarks(heightAt), loadPois()]);
+  const [bld, trees, acro, props, marks, pois] = await Promise.all([
+    step(loadBuildings(), 0.3, 'Planting the trees…', acc), step(loadTrees(), 0.15, 'Raising the Acropolis…', acc), step(buildAcropolis(heightAt), 0.07, 'Placing the landmarks…', acc),
+    step(loadProps(), 0.05, 'Lighting the streets…', acc), step(loadLandmarks(heightAt), 0.05, 'Mapping stations and stops…', acc), step(loadPois(), 0.05, 'Connecting to live data…', acc),
+  ]);
   pois.drape(heightAt);
   const acropolis = acro.group, olympieion = buildOlympieion(heightAt);
   engine.scene.add(bld.group, trees.group, acropolis, olympieion, props.group, marks.group, pois.group);
@@ -121,10 +147,14 @@ async function boot() {
   requestAnimationFrame(engine.frame);
   Object.assign(app, { ready: true, shared, terrain, meta, registry, fleet, ui, fx, hazards, stats: { buildings: bld.count, buildingVerts: bld.verts, trees: trees.count } });
   document.body.classList.add('ready');
+  loader.set(1, 'Welcome to Athens');
+  // let the first frames render behind the loader, then reveal
+  setTimeout(() => loader.done(), 700);
   if (params.has('tour')) ui.tour.start();
 }
 
 boot().catch((e) => {
   console.error(e);
+  loader.set(1, `Could not load the city: ${e.message}`);
   document.getElementById('ui')!.textContent = `Could not load the scene: ${e.message}`;
 });
