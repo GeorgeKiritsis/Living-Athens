@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { dataUrl, fetchPack } from './pack.ts';
-import { shared } from './uniforms.ts';
+
+/** Relief is exaggerated so the hills read from above as they do from the street (as in ThreadAI); building heights stay real. */
+export const RELIEF = 1.6;
 
 /** Height grid + two draped ground textures (whole map, and a sharper one for the centre). */
 export class Terrain {
@@ -13,7 +15,7 @@ export class Terrain {
     t.n = pack.meta.n; t.ext = pack.meta.ext; t.step = pack.meta.step;
     const raw = pack.arrays.h as Int16Array;
     t.h = new Float32Array(raw.length);
-    for (let i = 0; i < raw.length; i++) t.h[i] = raw[i] / 10;
+    for (let i = 0; i < raw.length; i++) t.h[i] = (raw[i] / 10) * RELIEF;
     const aniso = renderer.capabilities.getMaxAnisotropy();
     const tex = (name: string) => new Promise<THREE.Texture>((res, rej) => new THREE.TextureLoader().load(dataUrl(name), (x) => {
       x.colorSpace = THREE.SRGBColorSpace; x.anisotropy = aniso; x.generateMipmaps = true; x.minFilter = THREE.LinearMipmapLinearFilter; res(x);
@@ -27,7 +29,10 @@ export class Terrain {
     return t;
   }
 
-  /** Bilinear height at a world position. */
+  /** Scene height for a real elevation in metres. */
+  static Y = (h: number) => h * RELIEF;
+
+  /** Bilinear (scene) height at a world position. */
   heightAt(x: number, z: number): number {
     const fx = Math.min(this.n - 1.001, Math.max(0, (x + this.ext) / this.step));
     const fz = Math.min(this.n - 1.001, Math.max(0, (z + this.ext) / this.step));
@@ -56,20 +61,14 @@ export class Terrain {
     g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     g.setIndex(new THREE.BufferAttribute(idx, 1));
     g.computeVertexNormals();
-    const mat = new THREE.MeshLambertMaterial({ map, polygonOffset: lift > 0, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+    const mat = new THREE.MeshStandardMaterial({ map, roughness: 1, metalness: 0, polygonOffset: lift > 0, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
     const edge = this.ext;
     mat.onBeforeCompile = (sh) => {
-      sh.uniforms.uLamps = shared.uLamps;
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>', '#include <common>\nvarying vec2 vXZ;')
         .replace('#include <project_vertex>', '#include <project_vertex>\nvXZ = (modelMatrix * vec4(transformed, 1.0)).xz;');
       sh.fragmentShader = sh.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying vec2 vXZ; uniform float uLamps;')
-        // streets glow at night: the baked map draws roads and squares as its lightest, least saturated pixels
-        .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-          float lo = min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b));
-          float road = smoothstep(0.74, 0.86, lo);
-          totalEmissiveRadiance += vec3(1.0, 0.58, 0.26) * road * uLamps * 0.3;`)
+        .replace('#include <common>', '#include <common>\nvarying vec2 vXZ;')
         // the map fades into the haze at its edge instead of stopping in mid-air
         .replace('#include <fog_fragment>', `#include <fog_fragment>
           #ifdef USE_FOG
