@@ -55,6 +55,11 @@ ACROPOLIS = (37.9705, 23.7237, 37.9725, 23.7290)
 ROCK = (37.9703, 23.7232, 37.9728, 23.7285)  # plateau box for the full-detail monuments
 ROCK_TOP_MIN = 131.0  # metres: monuments at or above this stand on the plateau
 TILE = 350  # metres per LOD tile
+# Buildings replaced by hand-made models in the client (src/engine/landmarks.ts); their footprints are exported
+HANDMADE = {"Tzistarakis Mosque": "mosque", "Παναγία Παντάνασσα": "pantanassa", "Lycabetos Theatre": "theatre"}
+# OSM colours that read wrong once softened: the Parliament's ochre is really a pale cream-yellow
+COLOUR_FIX = {0xEBBB8A: 0xE4CF8E}
+LYCABETTUS = (37.98193, 23.74339)  # summit chapel of St George
 
 # --- geo -------------------------------------------------------------------
 _p = math.radians(CENTER[0])
@@ -427,6 +432,7 @@ def bake_buildings(osm, terrain: Terrain, stats):
     ax1, az0 = to_xz(ACROPOLIS[2], ACROPOLIS[3])
     core, mid = [], defaultdict(list)
     named = []
+    handmade = []
     for bld in osm["buildings"]:
         for ring in bld["rings"]:
             pts = [to_xz(lat, lon) for lat, lon in ring]
@@ -438,6 +444,9 @@ def bake_buildings(osm, terrain: Terrain, stats):
             if max(abs(cx), abs(cz)) > MID:
                 continue
             if ax0 <= cx <= ax1 and az0 <= cz <= az1:
+                continue
+            if bld["name"] in HANDMADE and max(abs(cx), abs(cz)) <= CORE:
+                handmade.append((HANDMADE[bld["name"]], Polygon(pts)))
                 continue
             h = bld["h"] if bld["h"] and bld["h"] > 1 else None  # height=0 is a tagging mistake, not a flat building
             kind = BUILDING_KIND.get(bld["type"], 1 if bld["historic"] else 0)
@@ -576,6 +585,7 @@ def bake_buildings(osm, terrain: Terrain, stats):
     def rgb565(c):
         if c is None:
             return 0
+        c = COLOUR_FIX.get(c, c)
         r, g, b = (c >> 16) & 255, (c >> 8) & 255, c & 255
         return max(1, ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3))
 
@@ -603,6 +613,26 @@ def bake_buildings(osm, terrain: Terrain, stats):
                        "minh": minh, "roof": roofs, "roofh": roofh, "ridge": ridge, "wcol": wcol, "rcol": rcol, "xz": d.astype(np.int16).ravel()},
                       {"q": 0.5, "core": n_core, "tile": TILE, "mid": MID})
     stats["buildings"] = n_core + int((lods == 2).sum())
+    lm = []
+    for kind, g in handmade:
+        r = np.asarray(g.minimum_rotated_rectangle.exterior.coords)
+        e1, e2 = r[1] - r[0], r[2] - r[1]
+        l1, l2 = float(np.hypot(*e1)), float(np.hypot(*e2))
+        ang = float(np.arctan2(*(e1 if l1 >= l2 else e2)[::-1]))
+        c = g.centroid
+        lm.append({"kind": kind, "x": round(c.x, 2), "z": round(c.y, 2), "len": round(max(l1, l2), 2), "wid": round(min(l1, l2), 2),
+                   "ang": round(ang, 4), "g": round(float(terrain.at(np.array([c.x]), np.array([c.y]))[0]), 2)})
+    lx, lz = to_xz(*LYCABETTUS)
+    lm.append({"kind": "chapel", "x": round(lx, 2), "z": round(lz, 2), "len": 14, "wid": 7, "ang": 0.35, "g": round(float(terrain.at(np.array([lx]), np.array([lz]))[0]), 2)})
+    for rings in osm["fountains"]:
+        for ring in rings:
+            g = Polygon([to_xz(*p) for p in ring])
+            c = g.centroid
+            if g.is_valid and g.area > 150 and max(abs(c.x), abs(c.y)) <= CORE:  # the big square fountains
+                lm.append({"kind": "pool", "x": round(c.x, 2), "z": round(c.y, 2), "len": round((g.area / np.pi) ** 0.5, 2), "wid": 0, "ang": 0,
+                           "g": round(float(terrain.at(np.array([c.x]), np.array([c.y]))[0]), 2)})
+    write_json("landmarks.json.gz", lm)
+    log(f"handmade landmarks: {[x['kind'] for x in lm]}")
     stats["buildings_osm"] = len(core) + sum(len(v) for v in mid.values())
     return size, named
 
@@ -717,7 +747,7 @@ def sea_polygon(osm):
     return unary_union(sea) if sea else None
 
 
-def bake_ground(osm, stats):
+def bake_ground(osm, stats, terrain=None):
     from PIL import Image, ImageDraw
     from shapely import Polygon
 
@@ -765,6 +795,17 @@ def bake_ground(osm, stats):
                     dr.line([P(*p) for p in coords], fill=COL["casing"], width=max(1, round((w + 2.5) * s)), joint="curve")
                 else:
                     dr.line([P(*p) for p in coords], fill=COL["road_major"] if hw in MAJOR else COL["road"], width=max(1, round(w * s)), joint="curve")
+        if minor and terrain is not None:
+            # Lycabettus' bare limestone crest, painted wherever the ground is high and close to the summit
+            lx, lz = to_xz(*LYCABETTUS)
+            n = 260
+            gx = np.linspace(lx - 300, lx + 300, n)
+            GX, GZ = np.meshgrid(gx, np.linspace(lz - 300, lz + 300, n))
+            hgt = terrain.at(GX.ravel(), GZ.ravel()).reshape(GX.shape)
+            rough = 0.5 + 0.5 * np.sin(GX * 0.09 + np.cos(GZ * 0.07) * 2) * np.cos(GZ * 0.11 - GX * 0.03)
+            k = np.clip((hgt - 236 + rough * 14) / 14, 0, 1) * np.clip((190 - np.hypot(GX - lx, GZ - lz)) / 60, 0, 1)
+            rock = Image.fromarray((k * 255).astype(np.uint8)).resize((round(600 * s), round(600 * s)), Image.BILINEAR)
+            img.paste(Image.new("RGB", rock.size, (222, 214, 196)), (round((lx - 300 + half) * s), round((lz - 300 + half) * s)), rock)
         if minor:
             # squares and their furniture of the ground: footpaths, marble steps, low walls, fountain basins
             for coords in osm["footways"]:
@@ -839,6 +880,10 @@ def bake_trees(osm, terrain: Terrain, sea, stats, cap=180_000):
                 pts.append((x, z, h, t))
     arr = np.array(pts, np.float32)
     arr = arr[(np.abs(arr[:, 0]) <= EXT) & (np.abs(arr[:, 1]) <= EXT)]
+    # Lycabettus' crest is bare limestone: no trees above ~225 m within 260 m of the summit
+    lx, lz = to_xz(*LYCABETTUS)
+    ty = terrain.at(arr[:, 0], arr[:, 1])
+    arr = arr[~((np.hypot(arr[:, 0] - lx, arr[:, 1] - lz) < 170) & (ty > 242))]
     if sea is not None:
         arr = arr[~contains_xy(sea, arr[:, 0], arr[:, 1])]
     if len(arr) > cap:  # keep every OSM tree, thin the scatter
@@ -1108,7 +1153,7 @@ def main():
     terrain = Terrain(xs, zs, h)
     log(f"terrain {h.shape}, {h.min():.0f}..{h.max():.0f} m")
 
-    s, sea = bake_ground(osm, stats)
+    s, sea = bake_ground(osm, stats, terrain)
     sizes += s
     sizes += write_terrain(xs, h, sea)
     s, named = bake_buildings(osm, terrain, stats)
