@@ -7,6 +7,8 @@ export const RELIEF = 1.6;
 /** Height grid + two draped ground textures (whole map, and a sharper one for the centre). */
 export class Terrain {
   n = 0; ext = 0; step = 1; h!: Float32Array;
+  /** finer grid over the centre (5 m), used inside its square */
+  fine: { n: number; ext: number; step: number; h: Float32Array } | null = null;
   group = new THREE.Group();
 
   static async load(renderer: THREE.WebGLRenderer, meta: any) {
@@ -16,13 +18,20 @@ export class Terrain {
     const raw = pack.arrays.h as Int16Array;
     t.h = new Float32Array(raw.length);
     for (let i = 0; i < raw.length; i++) t.h[i] = (raw[i] / 10) * RELIEF;
+    try {
+      const fp = await fetchPack('terrain_core.bin.gz');
+      const fr = fp.arrays.h as Int16Array, fh = new Float32Array(fr.length);
+      for (let i = 0; i < fr.length; i++) fh[i] = (fr[i] / 10) * RELIEF;
+      t.fine = { n: fp.meta.n, ext: fp.meta.ext, step: fp.meta.step, h: fh };
+    } catch (e) { console.info('no fine terrain', e); }
     const aniso = renderer.capabilities.getMaxAnisotropy();
     const tex = (name: string) => new Promise<THREE.Texture>((res, rej) => new THREE.TextureLoader().load(dataUrl(name), (x) => {
       x.colorSpace = THREE.SRGBColorSpace; x.anisotropy = aniso; x.generateMipmaps = true; x.minFilter = THREE.LinearMipmapLinearFilter; res(x);
     }, undefined, rej));
     const [far, core] = await Promise.all([tex('ground_far.png'), tex('ground_core.png')]);
     t.group.add(t.mesh(t.ext, 2, far, 0));
-    const c = t.mesh(meta.ground.core, 1, core, 0.15);
+    // the centre at the fine grid's resolution, so slopes and summits stay sharp up close
+    const c = t.mesh(meta.ground.core, t.fine ? t.fine.step / t.step : 1, core, 0.15);
     c.renderOrder = 1;
     t.group.add(c);
     t.group.name = 'terrain';
@@ -34,11 +43,9 @@ export class Terrain {
 
   /** Bilinear (scene) height at a world position. */
   heightAt(x: number, z: number): number {
-    const fx = Math.min(this.n - 1.001, Math.max(0, (x + this.ext) / this.step));
-    const fz = Math.min(this.n - 1.001, Math.max(0, (z + this.ext) / this.step));
-    const ix = Math.floor(fx), iz = Math.floor(fz), u = fx - ix, v = fz - iz, n = this.n, h = this.h;
-    const a = h[iz * n + ix], b = h[iz * n + ix + 1], c = h[(iz + 1) * n + ix], d = h[(iz + 1) * n + ix + 1];
-    return (a * (1 - u) + b * u) * (1 - v) + (c * (1 - u) + d * u) * v;
+    const f = this.fine;
+    if (f && Math.abs(x) < f.ext && Math.abs(z) < f.ext) return sample(f.h, f.n, f.ext, f.step, x, z);
+    return sample(this.h, this.n, this.ext, this.step, x, z);
   }
 
   private mesh(half: number, stride: number, map: THREE.Texture, lift: number) {
@@ -80,4 +87,11 @@ export class Terrain {
     mesh.receiveShadow = true;
     return mesh;
   }
+}
+
+function sample(h: Float32Array, n: number, ext: number, step: number, x: number, z: number) {
+  const fx = Math.min(n - 1.001, Math.max(0, (x + ext) / step)), fz = Math.min(n - 1.001, Math.max(0, (z + ext) / step));
+  const ix = Math.floor(fx), iz = Math.floor(fz), u = fx - ix, v = fz - iz;
+  const a = h[iz * n + ix], b = h[iz * n + ix + 1], c = h[(iz + 1) * n + ix], d = h[(iz + 1) * n + ix + 1];
+  return (a * (1 - u) + b * u) * (1 - v) + (c * (1 - u) + d * u) * v;
 }
