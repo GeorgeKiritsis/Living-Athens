@@ -3,14 +3,14 @@ import type { Engine } from '../engine/scene.ts';
 import type { Registry, SourceState } from '../adapters/registry.ts';
 import type { Entity } from '../adapters/types.ts';
 import type { Fleet, Shown } from '../live/fleet.ts';
-import type { Hazards } from '../live/hazards.ts';
+import type { Hazards } from '../live/fires.ts';
 import { toX, toZ } from '../engine/geo.ts';
 import { athensParts } from '../adapters/athens-time.ts';
 import { VIEWS, type ViewName } from '../views.ts';
 import { t, pick, getLang, setLang, type Key } from './i18n.ts';
-import { Inset } from './inset.ts';
 import { Labels } from './labels.ts';
 import { Tour } from './tour.ts';
+import { Activity } from './activity.ts';
 
 const ICONS: Record<string, string> = {
   tour: '<path d="M8 5v14l11-7z"/>',
@@ -39,9 +39,9 @@ export class App {
   private viewsPanel: HTMLElement;
   private aboutPanel: HTMLElement;
   private card: HTMLElement;
-  inset: Inset;
   labels: Labels;
   tour: Tour;
+  activity: Activity;
   selection: Selection | null = null;
   following: string | null = null;
   env: Record<string, number | string> = {};
@@ -70,10 +70,9 @@ export class App {
     this.viewsPanel = this.root.querySelector('.views')!;
     this.aboutPanel = this.root.querySelector('.about')!;
     this.card = this.root.querySelector('.card')!;
-    this.inset = new Inset(this.root);
-    this.inset.onPick = (e) => this.select({ kind: e.kind, id: e.id, entity: e });
     this.labels = new Labels(this.root.querySelector('.labels')!, heightAt);
     this.tour = new Tour(this, engine, fleet);
+    this.activity = new Activity(this.root, registry, fleet);
 
     this.root.querySelector('.toolbar')!.addEventListener('click', (ev) => {
       const b = (ev.target as HTMLElement).closest('button');
@@ -88,7 +87,7 @@ export class App {
     this.renderViews();
     this.relabel();
     this.bindPicking();
-    setInterval(() => { this.renderStatus(); this.renderLayers(); if (this.selection) this.renderCard(); }, 1000);
+    setInterval(() => { this.renderStatus(); this.renderLayers(); this.activity.render(); if (this.selection) this.renderCard(); }, 1000);
   }
 
   relabel() {
@@ -97,7 +96,6 @@ export class App {
     this.root.querySelectorAll<HTMLElement>('[data-t]').forEach((n) => (n.textContent = t(n.dataset.t as Key)));
     (this.root.querySelector('[data-act="lang"]') as HTMLElement).textContent = getLang() === 'en' ? 'ΕΛ' : 'EN';
     this.labels.relabel();
-    this.inset.relabel();
     this.renderStatus();
     this.renderLayers();
     this.renderViews();
@@ -179,7 +177,6 @@ export class App {
     if (id === 'aircraft') return c.aircraft ?? 0;
     if (id === 'buses') return (c.bus ?? 0) + (c.trolley ?? 0);
     if (id === 'metro') return (c.metro ?? 0) + (c.tram ?? 0);
-    if (id === 'quakes') return this.hazards.quakes.length;
     if (id === 'fires') return this.hazards.fires.length;
     return null;
   }
@@ -188,7 +185,6 @@ export class App {
     this.registry.setEnabled(id, on);
     if (id === 'aircraft' || id === 'buses' || id === 'metro') this.fleet.enabled[id] = on;
     if (id === 'metro') this.engine.xray = on ? 1 : 0;
-    if (id === 'quakes') { this.hazards.enabled.quakes = on; this.inset.el.hidden = !on; }
     if (id === 'fires') this.hazards.enabled.fires = on;
     if (id === 'radar' || id === 'weather') for (const o of this.extra) if (o.name === 'weather-fx') (o as any).userData.fx.enabled = this.registry.states.get('radar')!.enabled || this.registry.states.get('weather')!.enabled;
   }
@@ -210,7 +206,7 @@ export class App {
       <h3>${t('mapData')}</h3><ul class="credits">
         <li><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a> <span>ODbL 1.0</span></li>
         <li><a href="https://spacedata.copernicus.eu/" target="_blank" rel="noopener">Copernicus DEM GLO-30</a> <span>© DLR, © Airbus DS, provided under COPERNICUS by the EU and ESA</span></li>
-        <li><a href="https://www.naturalearthdata.com/" target="_blank" rel="noopener">Natural Earth</a> <span>public domain</span></li></ul>
+</ul>
       <p class="muted">${t('disclaimer')}</p>
       <p class="muted">${t('inspired')} <a href="https://github.com/GeorgeKiritsis/Living-Athens" target="_blank" rel="noopener">${t('code')}</a></p>`;
   }
@@ -243,7 +239,7 @@ export class App {
     if (!s) { this.card.hidden = true; this.following = null; return; }
     this.card.hidden = false;
     this.renderCard();
-    if (s.entity && (s.kind === 'quake' || s.kind === 'fire')) {
+    if (s.entity && s.kind === 'fire') {
       const x = toX(s.entity.lon), z = toZ(s.entity.lat);
       if (Math.hypot(x, z) < 60000) this.engine.flyTo({ target: [x, 0, z], dist: Math.max(4000, Math.hypot(x, z) * 0.8), polar: 0.9, azimuth: this.engine.getView().azimuth });
     }
@@ -286,12 +282,6 @@ export class App {
         kindKey = s.kind === 'metro' ? 'metroK' : 'tramK'; title = String(props.line);
         rows = [[t('towards'), titleCase(String(props.towards))], [t('nextStop'), titleCase(String(props.next))], [t('status'), `${props.status === 'at station' ? (l === 'el' ? 'σε στάση' : 'at station') : l === 'el' ? 'κινείται' : 'moving'}${props.underground ? ` · ${t('underground')}` : ''}`]];
         note = t('scheduledNote'); canFollow = true; break;
-      case 'quake': {
-        kindKey = 'quakeK'; title = `M${Number(props.mag).toFixed(1)} ${props.region ?? ''}`;
-        const km = e ? Math.round(Math.hypot(toX(e.lon), toZ(e.lat)) / 1000) : 0;
-        rows = [[t('magnitude'), `${Number(props.mag).toFixed(1)} ${props.magtype ?? ''}`], [t('depth'), `${Number(props.depthKm).toFixed(0)} km`], [t('time'), e ? `${fmtT(e.t)} (${ago(Date.now() - e.t)} ${t('ago')})` : ''], [t('distance'), `${km} km`]];
-        note = `${t('source')} · ${props.source}`; break;
-      }
       case 'fire':
         kindKey = 'fireK'; title = l === 'el' ? 'Θερμική ανίχνευση' : 'Thermal detection';
         rows = [[t('power'), `${Number(props.frpMW).toFixed(1)} MW`], [t('confidence'), String(props.confidence)], [t('time'), e ? `${fmtT(e.t)} UTC±` : ''], ['Sat', `${props.satellite} ${props.instrument}`]];
@@ -307,11 +297,10 @@ export class App {
     this.card.querySelector('.follow')?.addEventListener('click', () => this.follow(following ? null : s.id!));
   }
 
-  /** Per-frame: labels, inset, follow camera. */
+  /** Per-frame: labels, follow camera. */
   tick() {
     const c = this.engine.canvas;
     this.labels.tick(this.engine.camera, c.clientWidth, c.clientHeight);
-    this.inset.draw();
     if (this.following) {
       const v = this.fleet.shown.get(this.following);
       if (!v) { this.following = null; return; }
