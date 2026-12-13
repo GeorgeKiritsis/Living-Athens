@@ -224,10 +224,16 @@ def sculpt(X, Z, H, plat):
     d = shapely.distance(pts, poly.exterior)
     d = np.where(shapely.contains(poly, pts), -d, d)
     noise = np.sin(px * 0.11 + np.cos(pz * 0.07) * 2.3) * np.cos(pz * 0.13 - px * 0.05) * 3.0
-    dd = np.maximum(0, d + noise * 0.8)
-    # ~26 m of cliff in the first 12 m, then a 35% talus slope
-    drop = 28 * (1 - np.exp(-dd / 5.0)) + 0.7 * dd
-    target = top - drop + np.where(d > 0, noise * np.exp(-dd / 20), 0)
+    # the west end (Propylaia) is the one gentle approach; everywhere else the rock falls in cliffs.
+    # The visible cliff face is a 3D mesh in the client; the height field only has to stay inside it.
+    c = poly.centroid
+    ang = np.arctan2(pz - c.y, px - c.x)
+    west = np.clip((np.cos(ang - np.pi) - 0.965) / 0.02, 0, 1)
+    dd = np.maximum(0, d + noise * 0.4)
+    cliff = 42 * (1 - np.exp(-dd / 2.2)) + 0.75 * dd
+    ramp = 0.32 * dd + 4 * (1 - np.exp(-dd / 6))
+    drop = cliff * (1 - west) + ramp * west
+    target = top - drop
     h = H[m]
     out = np.where(d <= 0, top, np.maximum(h, target))
     H = H.copy()
