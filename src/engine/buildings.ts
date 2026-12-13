@@ -1,130 +1,168 @@
 import * as THREE from 'three';
 import { fetchPack } from './pack.ts';
-import { shared } from './uniforms.ts';
+import { RELIEF } from './terrain.ts';
+import { toX, toZ } from './geo.ts';
 
-// Wall and roof palettes: Athens is mostly white and cream concrete with pale flat roofs.
-const WALLS = [0xf1ece2, 0xece3d2, 0xe9dcc3, 0xe4d7c0, 0xefe8dc, 0xdcd6cc, 0xe8d9bf, 0xf3eee6];
-const ROOFS = [0xd9d3c8, 0xd2ccc0, 0xdcd5c9, 0xcfc9bd];
-const KIND_WALL: Record<number, number> = { 1: 0xeee4d0, 2: 0xead3ac, 3: 0xe6ddcd, 5: 0xddd2bd, 7: 0xd6d2cb };
-const KIND_ROOF: Record<number, number> = { 2: 0xb56a48, 5: 0xcfc4ae, 7: 0xbfbab2 };
+/*
+ * Buildings, styled and tiled the way ThreadAI's landing city does it: white walls, roofs carrying the colour
+ * (Plaka's terracotta and ochre around the rock, cooling into pale blues further out), one mesh per 350 m tile
+ * so the GPU culls by frustum, and levels of detail like a game: every building near the camera, merged blocks
+ * further out, nothing inside the far fog.
+ */
+const WALL = new THREE.Color('#F6F8FA');
+const YARD = new THREE.Color('#D9DEE3');
+const ROOFS_NEAR = ['#E3A27E', '#E9B98F', '#EED3A2', '#F1E2C6', '#DD9473', '#F3EADB'].map((c) => new THREE.Color(c));
+const ROOFS_FAR = ['#D5E3F1', '#E3EBF4', '#EEF2F7', '#C9DBEE', '#EDE3C4', '#F4F6F9'].map((c) => new THREE.Color(c));
+const CHURCH = new THREE.Color('#C98A5E');
+export const LOD_NEAR = 2300; // beyond this a tile shows merged blocks instead of buildings
+export const LOD_FAR = 9000; // beyond this a tile is not drawn
+const PARTHENON = { x: toX(23.72661), z: toZ(37.97153) };
 
-export interface BuildingInfo { h: number; kind: number }
+const hash = (i: number) => { const x = Math.sin(i * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
 
-/** Extrudes the baked footprints into a handful of merged meshes (one per km cell, so the GPU can cull them). */
-export async function loadBuildings(heightAt: (x: number, z: number) => number) {
+interface Lot { ring: Float32Array; base: number; h: number; kind: number; seed: number }
+
+export async function loadBuildings() {
   const { arrays, meta } = await fetchPack('buildings.bin.gz');
   const cnt = arrays.cnt as Uint16Array, hh = arrays.h as Uint16Array, base = arrays.base as Int16Array;
   const kind = arrays.kind as Uint8Array, seed = arrays.seed as Uint8Array, d = arrays.xz as Int16Array;
+  const tileArr = arrays.tile as Uint16Array, lod = arrays.lod as Uint8Array;
   const q = meta.q as number;
 
-  // Decode delta-coded rings into absolute coordinates.
-  const xz = new Float32Array(d.length);
+  // decode delta-coded rings into per-tile lists for each level of detail
+  const tiles = new Map<number, { hi: Lot[]; lo: Lot[] }>();
   let k = 0;
   for (let b = 0; b < cnt.length; b++) {
+    const ring = new Float32Array(cnt[b] * 2);
     let x = 0, z = 0;
     for (let i = 0; i < cnt[b]; i++, k++) {
       x = i === 0 ? d[k * 2] : x + d[k * 2];
       z = i === 0 ? d[k * 2 + 1] : z + d[k * 2 + 1];
-      xz[k * 2] = x * q; xz[k * 2 + 1] = z * q;
+      ring[i * 2] = x * q; ring[i * 2 + 1] = z * q;
     }
+    const t = tiles.get(tileArr[b]) ?? { hi: [], lo: [] };
+    tiles.set(tileArr[b], t);
+    const lot: Lot = { ring, base: (base[b] / 10) * RELIEF, h: hh[b] / 10, kind: kind[b], seed: seed[b] + b * 256 };
+    if (lod[b] !== 1) t.hi.push(lot);
+    if (lod[b] !== 0) t.lo.push(lot);
   }
 
-  const CELL = 1024;
-  type Buf = { pos: number[]; nor: number[]; col: number[] };
-  const cells = new Map<number, Buf>();
-  const col = new THREE.Color(), roofCol = new THREE.Color();
-  const contour: THREE.Vector2[] = [];
-  let off = 0;
-  for (let b = 0; b < cnt.length; b++) {
-    const n = cnt[b], start = off;
-    off += n;
-    let cx = 0, cz = 0, area = 0;
-    for (let i = 0; i < n; i++) {
-      const j = (i + 1) % n, x0 = xz[(start + i) * 2], z0 = xz[(start + i) * 2 + 1], x1 = xz[(start + j) * 2], z1 = xz[(start + j) * 2 + 1];
-      area += x0 * z1 - x1 * z0; cx += x0; cz += z0;
-    }
-    cx /= n; cz /= n;
-    const key = Math.floor((cz + 16384) / CELL) * 64 + Math.floor((cx + 16384) / CELL);
-    let buf = cells.get(key);
-    if (!buf) { buf = { pos: [], nor: [], col: [] }; cells.set(key, buf); }
-    const y0 = Math.min(base[b] / 10, heightAt(cx, cz)) - 1.5, y1 = base[b] / 10 + hh[b] / 10;
-    const s = seed[b], kd = kind[b];
-    col.setHex(KIND_WALL[kd] ?? WALLS[s % WALLS.length]);
-    roofCol.setHex(KIND_ROOF[kd] ?? ROOFS[(s >> 3) % ROOFS.length]);
-    const tag = kd === 2 || kd === 5 || kd === 7 ? 0 : (s | 1); // alpha channel: window seed (0 = no windows)
-    // ring orientation: in x-east/z-south, area > 0 means clockwise when seen from above
-    const ccw = area > 0;
-    for (let i = 0; i < n; i++) {
-      const a = ccw ? i : n - 1 - i, c = ccw ? (i + 1) % n : (n - 2 - i + n) % n;
-      const ax = xz[(start + a) * 2], az = xz[(start + a) * 2 + 1], bx = xz[(start + c) * 2], bz = xz[(start + c) * 2 + 1];
-      const ex = bx - ax, ez = bz - az, len = Math.hypot(ex, ez) || 1, nx = ez / len, nz = -ex / len;
-      buf.pos.push(ax, y0, az, bx, y1, bz, bx, y0, bz, ax, y0, az, ax, y1, az, bx, y1, bz);
-      for (let v = 0; v < 6; v++) { buf.nor.push(nx, 0, nz); buf.col.push(col.r, col.g, col.b, tag / 255); }
-    }
-    contour.length = 0;
-    for (let i = 0; i < n; i++) contour.push(new THREE.Vector2(xz[(start + i) * 2], xz[(start + i) * 2 + 1]));
-    const tris = THREE.ShapeUtils.triangulateShape(contour, []);
-    for (const t of tris) {
-      // keep the roof facing up regardless of the triangulator's winding
-      const [p, q2, r] = t;
-      const cross = (contour[q2].x - contour[p].x) * (contour[r].y - contour[p].y) - (contour[q2].y - contour[p].y) * (contour[r].x - contour[p].x);
-      const order = cross > 0 ? [p, r, q2] : [p, q2, r]; // y-up face normal is minus the 2D cross in x/z
-      for (const v of order) { buf.pos.push(contour[v].x, y1, contour[v].y); buf.nor.push(0, 1, 0); buf.col.push(roofCol.r, roofCol.g, roofCol.b, 0); }
-    }
-  }
-
-  const mat = buildingMaterial();
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 });
+  const windowMat = new THREE.PointsMaterial({ size: 3, sizeAttenuation: false, vertexColors: true, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
+  windowMat.visible = false;
   const group = new THREE.Group();
   group.name = 'buildings';
-  let verts = 0;
-  for (const buf of cells.values()) {
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(buf.pos, 3));
-    g.setAttribute('normal', new THREE.BufferAttribute(Int8Array.from(buf.nor, (v) => Math.round(v * 127)), 3, true));
-    g.setAttribute('color', new THREE.BufferAttribute(Uint8Array.from(buf.col, (v) => Math.round(v * 255)), 4, true));
-    g.computeBoundingSphere();
-    const m = new THREE.Mesh(g, mat);
-    m.castShadow = m.receiveShadow = true;
-    group.add(m);
-    verts += buf.pos.length / 3;
+  let verts = 0, count = 0;
+  for (const t of tiles.values()) {
+    const lodObj = new THREE.LOD();
+    const hi = new THREE.Mesh(plotsGeometry(t.hi), mat);
+    hi.castShadow = hi.receiveShadow = true;
+    hi.add(new THREE.Points(windowsGeometry(t.hi, 1), windowMat));
+    const lo = new THREE.Mesh(plotsGeometry(t.lo), mat);
+    lo.receiveShadow = true;
+    lo.add(new THREE.Points(windowsGeometry(t.lo, 0.35), windowMat));
+    lodObj.addLevel(hi, 0);
+    lodObj.addLevel(lo, LOD_NEAR);
+    lodObj.addLevel(new THREE.Object3D(), LOD_FAR);
+    // LOD distances are measured to the object's position: put it at the tile's centre
+    const c = (t.hi.length ? hi : lo).geometry.boundingSphere!.center.clone();
+    lodObj.position.copy(c);
+    hi.position.copy(c).negate();
+    lo.position.copy(c).negate();
+    group.add(lodObj);
+    verts += hi.geometry.attributes.position.count;
+    count += t.hi.length;
   }
-  return { group, count: cnt.length, verts };
+  return {
+    group, count, verts,
+    /** night: windows fade in (bloom does the glow); from far away they shrink so the city doesn't blow out */
+    setNight(lit: number, camDist: number) {
+      windowMat.visible = lit > 0.01;
+      windowMat.opacity = lit * THREE.MathUtils.clamp(1.25 - camDist / 6000, 0.45, 1);
+      windowMat.size = THREE.MathUtils.clamp(3.2 - camDist / 1600, 1.1, 3);
+    },
+  };
 }
 
-/** Lambert + procedural windows by day and lit windows by night. */
-export function buildingMaterial() {
-  const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
-  mat.onBeforeCompile = (sh) => {
-    sh.uniforms.uLamps = shared.uLamps;
-    sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWP; varying vec3 vWN; varying float vTag;')
-      .replace('#include <color_vertex>', '#include <color_vertex>\nvTag = color.a; vColor = vec4(color.rgb, 1.0);')
-      .replace('#include <project_vertex>', '#include <project_vertex>\nvWP = (modelMatrix * vec4(transformed, 1.0)).xyz; vWN = normalize(mat3(modelMatrix) * objectNormal);');
-    sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWP; varying vec3 vWN; varying float vTag; uniform float uLamps;\nfloat hh(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}')
-      .replace('#include <color_fragment>', `#include <color_fragment>
-        float win = 0.0; vec2 cell = vec2(0.0);
-        if (vTag > 0.0 && abs(vWN.y) < 0.5) {
-          float u = dot(vWP.xz, vec2(-vWN.z, vWN.x));
-          float fl = vWP.y / 3.2;
-          cell = vec2(floor(u / 3.4), floor(fl));
-          vec2 f = vec2(fract(u / 3.4), fract(fl));
-          win = step(0.22, f.x) * step(f.x, 0.78) * step(0.32, f.y) * step(f.y, 0.82);
-          // fade the pattern out before it aliases into noise in the distance
-          float fw = max(fwidth(u / 3.4), fwidth(fl));
-          win *= 1.0 - smoothstep(0.12, 0.35, fw);
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.45, 0.5, 0.55), win * 0.5);
-        }`)
-      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-        if (vTag > 0.0 && abs(vWN.y) < 0.5) {
-          // far away, lit windows blend into a warm glow instead of vanishing
-          float far = 1.0 - smoothstep(0.12, 0.35, max(fwidth(dot(vWP.xz, vec2(-vWN.z, vWN.x)) / 3.4), fwidth(vWP.y / 3.2)));
-          totalEmissiveRadiance += vec3(1.0, 0.7, 0.4) * uLamps * 0.035 * (1.0 - far);
-        }
-        if (win > 0.0) {
-          float r = hh(cell + vTag * 97.0);
-          totalEmissiveRadiance += vec3(1.0, 0.72, 0.42) * win * step(0.7, r) * uLamps * (0.5 + 0.7 * r);
-        }`);
+function roofFor(l: Lot, cx: number, cz: number) {
+  if (l.h < 4) return YARD;
+  if (l.kind === 2) return CHURCH;
+  const warm = 1 - THREE.MathUtils.smoothstep(Math.hypot(cx - PARTHENON.x, cz - PARTHENON.z), 450, 1300);
+  const pal = hash(l.seed) < warm ? ROOFS_NEAR : ROOFS_FAR;
+  return pal[Math.floor(hash(l.seed + 7) * pal.length)];
+}
+
+/** All lots of a tile in one pass: walls as quads, roofs triangulated, colours per vertex (ThreadAI's plotsGeometry). */
+function plotsGeometry(lots: Lot[]) {
+  const rings = lots.map((l) => {
+    const pts: THREE.Vector2[] = [];
+    for (let i = 0; i < l.ring.length; i += 2) pts.push(new THREE.Vector2(l.ring[i], -l.ring[i + 1])); // (x, north)
+    if (THREE.ShapeUtils.isClockWise(pts)) pts.reverse();
+    const caps = pts.length >= 3 ? THREE.ShapeUtils.triangulateShape(pts, []) : [];
+    return { pts, caps };
+  });
+  let tris = 0;
+  for (const r of rings) if (r.caps.length) tris += r.pts.length * 2 + r.caps.length;
+  const pos = new Float32Array(tris * 9), nor = new Float32Array(tris * 9), col = new Float32Array(tris * 9);
+  let o = 0;
+  const put = (x: number, y: number, z: number, nx: number, ny: number, nz: number, c: THREE.Color) => {
+    pos[o] = x; pos[o + 1] = y; pos[o + 2] = z;
+    nor[o] = nx; nor[o + 1] = ny; nor[o + 2] = nz;
+    col[o] = c.r; col[o + 1] = c.g; col[o + 2] = c.b;
+    o += 3;
   };
-  return mat;
+  lots.forEach((l, k) => {
+    const { pts, caps } = rings[k];
+    if (!caps.length) return;
+    const y0 = l.base - 3, y1 = l.base + l.h;
+    let cx = 0, cy = 0;
+    for (const p of pts) { cx += p.x; cy += p.y; }
+    const roof = roofFor(l, cx / pts.length, -cy / pts.length);
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i], q = pts[(i + 1) % pts.length];
+      const dx = q.x - p.x, dy = q.y - p.y, len = Math.hypot(dx, dy) || 1, nx = dy / len, nz = dx / len;
+      // world: X = x, Z = -y; counter-clockwise rings give outward-facing quads
+      put(p.x, y0, -p.y, nx, 0, nz, WALL); put(q.x, y0, -q.y, nx, 0, nz, WALL); put(q.x, y1, -q.y, nx, 0, nz, WALL);
+      put(p.x, y0, -p.y, nx, 0, nz, WALL); put(q.x, y1, -q.y, nx, 0, nz, WALL); put(p.x, y1, -p.y, nx, 0, nz, WALL);
+    }
+    for (const [a, c, dd] of caps) {
+      // a counter-clockwise triangle in (x, y) faces +Y once mapped to (x, -y)
+      const ccw = (pts[c].x - pts[a].x) * (pts[dd].y - pts[a].y) - (pts[c].y - pts[a].y) * (pts[dd].x - pts[a].x) > 0;
+      const [m, n] = ccw ? [c, dd] : [dd, c];
+      put(pts[a].x, y1, -pts[a].y, 0, 1, 0, roof); put(pts[m].x, y1, -pts[m].y, 0, 1, 0, roof); put(pts[n].x, y1, -pts[n].y, 0, 1, 0, roof);
+    }
+  });
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  g.computeBoundingSphere();
+  return g;
+}
+
+/** Lit windows for the night: a few warm (and some cool) points on the walls of every building, seeded (ThreadAI). */
+function windowsGeometry(lots: Lot[], dens: number) {
+  const pos: number[] = [], col: number[] = [];
+  const warm = [new THREE.Color('#ffd28a'), new THREE.Color('#ffe2a8'), new THREE.Color('#ffc46b'), new THREE.Color('#cfe2ff')];
+  lots.forEach((l) => {
+    if (l.h < 6) return;
+    const k = l.seed, n = l.ring.length / 2;
+    const lit = Math.min(12, Math.round((l.h / 3.3) * (0.7 + hash(k * 3.1) * 1.1) * dens));
+    for (let w = 0; w < lit; w++) {
+      const e = Math.floor(hash(k * 7 + w) * n), j = (e + 1) % n;
+      const t = 0.15 + hash(k * 11 + w) * 0.7;
+      const ax = l.ring[e * 2], az = l.ring[e * 2 + 1], bx = l.ring[j * 2], bz = l.ring[j * 2 + 1];
+      const x = ax + (bx - ax) * t, z = az + (bz - az) * t;
+      const dx = bx - ax, dz = bz - az, len = Math.hypot(dx, dz) || 1;
+      const floor = 1 + Math.floor(hash(k * 13 + w) * Math.max(1, l.h / 3.3 - 1));
+      // nudge off the wall; the sign barely matters at this size
+      pos.push(x + (dz / len) * 0.6, l.base + floor * 3.3 - 1.4, z - (dx / len) * 0.6);
+      const c = warm[hash(k + w * 5) < 0.85 ? Math.floor(hash(k * 5 + w) * 3) : 3], dim = 1.1 + hash(k * 17 + w) * 0.9;
+      col.push(c.r * dim, c.g * dim, c.b * dim);
+    }
+  });
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  return g;
 }
