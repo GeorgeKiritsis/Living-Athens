@@ -384,17 +384,12 @@ def bake_buildings(osm, terrain: Terrain, stats):
     seed = np.array([int(s * 255) for *_, s in outs], np.uint8)
     allpts = np.concatenate([c for c, *_ in outs])
     q = np.round(allpts * 2).astype(np.int32)
-    base = []
-    i = 0
-    for c in cnt:
-        e = terrain.at(allpts[i:i + c, 0], allpts[i:i + c, 1])
-        base.append(round(float(e.min()) * 10))
-        i += c
-    starts = np.concatenate([[0], np.cumsum(cnt)[:-1]])
+    starts = np.concatenate([[0], np.cumsum(cnt.astype(np.int64))[:-1]])
+    base = np.round(np.minimum.reduceat(terrain.at(allpts[:, 0], allpts[:, 1]), starts) * 10)
     d = np.diff(q, axis=0, prepend=q[:1] * 0)
     d[starts] = q[starts]  # absolute first vertex, deltas after
     assert np.abs(d).max() < 32767
-    size = write_pack("buildings.bin.gz", {"cnt": cnt, "h": hh, "base": np.array(base, np.int16), "kind": kinds, "seed": seed, "xz": d.astype(np.int16).ravel()},
+    size = write_pack("buildings.bin.gz", {"cnt": cnt, "h": hh, "base": base.astype(np.int16), "kind": kinds, "seed": seed, "xz": d.astype(np.int16).ravel()},
                       {"q": 0.5, "core": n_core})
     stats["buildings"] = len(outs)
     stats["buildings_osm"] = len(core) + sum(len(v) for v in mid.values())
@@ -422,7 +417,8 @@ def sea_polygon(osm):
     if not lines:
         return None
     merged = linemerge(unary_union(lines))
-    parts = list(polygonize(unary_union([merged.intersection(bx.buffer(50)), bx.exterior])).geoms)
+    noded = unary_union([merged.intersection(bx.buffer(50)), bx.exterior])
+    parts = list(polygonize(list(getattr(noded, "geoms", [noded]))).geoms)
     sea = []
     for poly in parts:
         if not poly.intersects(bx):
@@ -763,7 +759,14 @@ def main():
     log(f"terrain {h.shape}, {h.min():.0f}..{h.max():.0f} m")
 
     pbf = Path(args.pbf) if args.pbf else fetch(PBF_URL, "greece-latest.osm.pbf")
-    osm = read_osm(pbf)
+    import pickle
+
+    pk = CACHE / f"osm_{int(pbf.stat().st_mtime)}_{EXT}.pickle"
+    if pk.exists():
+        osm = pickle.loads(pk.read_bytes())
+    else:
+        osm = read_osm(pbf)
+        pk.write_bytes(pickle.dumps(osm, protocol=5))
     log("osm: " + ", ".join(f"{k} {len(v)}" for k, v in osm.items()))
 
     s, sea = bake_ground(osm, stats)
