@@ -342,7 +342,7 @@ def bake_buildings(osm, terrain: Terrain, stats):
                 continue
             if ax0 <= cx <= ax1 and az0 <= cz <= az1:
                 continue
-            h = bld["h"]
+            h = bld["h"] if bld["h"] and bld["h"] > 1 else None  # height=0 is a tagging mistake, not a flat building
             kind = BUILDING_KIND.get(bld["type"], 1 if bld["historic"] else 0)
             if h is None:
                 lv = HEIGHT_DEFAULT_LEVELS.get(bld["type"], 4)
@@ -356,7 +356,10 @@ def bake_buildings(osm, terrain: Terrain, stats):
             if not poly.is_valid:
                 poly = make_valid(poly)
                 if not isinstance(poly, (Polygon, MultiPolygon)):
-                    continue
+                    parts = [g for g in getattr(poly, "geoms", []) if isinstance(g, Polygon)]
+                    if not parts:
+                        continue
+                    poly = MultiPolygon(parts)
             if poly.area < 6:
                 continue
             if max(abs(cx), abs(cz)) <= CORE:
