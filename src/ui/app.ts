@@ -243,12 +243,15 @@ export class App {
     }
   }
 
-  follow(id: string | null) {
+  follow(id: string | null, view?: Partial<import('../engine/scene.ts').View>) {
     this.following = id;
     const v = id ? this.fleet.shown.get(id) : null;
-    if (v) {
+    if (v && view) {
+      this.engine.flyTo({ ...this.engine.getView(), target: v.pos.toArray() as [number, number, number], ...view }, 2200);
+    } else if (v) {
       const cur = this.engine.getView();
-      this.engine.flyTo({ target: v.pos.toArray() as [number, number, number], dist: v.kind === 'aircraft' ? 900 : 320, polar: 1.0, azimuth: cur.azimuth }, 1800);
+      const air = v.kind === 'aircraft';
+      this.engine.flyTo({ target: v.pos.toArray() as [number, number, number], dist: air ? 1500 : 320, polar: air ? 1.25 : 1.0, azimuth: air ? ((25 - v.heading) * Math.PI) / 180 : cur.azimuth }, 1800);
     }
     this.renderCard();
   }

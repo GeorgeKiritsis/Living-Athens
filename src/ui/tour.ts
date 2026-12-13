@@ -39,8 +39,8 @@ const STEPS: Step[] = [
     body: ['There are no live train positions in Athens, so trains run on the official STASY timetable along the real track. Underground trains show as ghosts.',
       'Δεν υπάρχουν ζωντανές θέσεις τρένων στην Αθήνα, οπότε τα τρένα κινούνται με το επίσημο πρόγραμμα της ΣΤΑΣΥ πάνω στις πραγματικές γραμμές. Τα υπόγεια φαίνονται διάφανα.'],
     go: ({ app, fleet }) => {
-      // M1 runs in the open between Thissio and Monastiraki
-      const id = pickVehicle(fleet, ['metro', 'tram'], [-1200, 0]);
+      // M1 runs in the open from Monastiraki out past Thissio towards Piraeus
+      const id = pickVehicle(fleet, ['metro'], [-1700, 500]) ?? pickVehicle(fleet, ['tram'], [0, 1500]);
       if (!id) return false;
       app.select({ kind: fleet.shown.get(id)!.kind, id, shown: fleet.shown.get(id) });
       app.follow(id);
@@ -62,10 +62,13 @@ const STEPS: Step[] = [
     body: ['Aircraft come from ADS-B receivers run by volunteers. Height is to scale, so arrivals into Athens International pass high over the city.',
       'Τα αεροσκάφη προέρχονται από δέκτες ADS-B εθελοντών. Το ύψος είναι σε κλίμακα, οπότε οι αφίξεις για το Ελ. Βενιζέλος περνούν ψηλά πάνω από την πόλη.'],
     go: ({ app, fleet }) => {
+      // only planes over the map; the step is skipped when none is overhead
       const id = pickVehicle(fleet, ['aircraft'], [0, 0], false);
       if (!id) return false;
-      app.select({ kind: 'aircraft', id, shown: fleet.shown.get(id), entity: fleet.shown.get(id)!.entity });
-      app.follow(id);
+      const v = fleet.shown.get(id)!;
+      app.select({ kind: 'aircraft', id, shown: v, entity: v.entity });
+      // chase view from behind and above, so the city is underneath
+      app.follow(id, { dist: 1400, polar: 1.05, azimuth: ((20 - v.heading) * Math.PI) / 180 });
     },
   },
   {
