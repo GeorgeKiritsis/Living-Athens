@@ -1,122 +1,231 @@
+<div align="center">
+
+<img src="docs/logo.svg" width="72" height="72" alt="Living Athens" />
+
 # Living Athens
 
-A 3D miniature of central Athens that moves with live open data: planes overhead, buses and trolleys on their routes,
-metro and tram trains on the timetable, real sun and weather, rain from radar and fires in Attica.
+**Το κέντρο της Αθήνας σε 3D, ζωντανό με ανοιχτά δεδομένα.**
+Αεροπλάνα, λεωφορεία, τρόλεϊ, μετρό και τραμ κινούνται πάνω σε μια μινιατούρα της πόλης, με τον πραγματικό ήλιο, τον καιρό και τη βροχή.
 
-Inspired by [Living Boston](https://github.com/RealMithrandir/living-boston) by Philip Anderson and [Living DC](https://living-dc.fly.dev).
+[✨ Χαρακτηριστικά](#χαρακτηριστικά) ·
+[🧭 Πώς δουλεύει](#πώς-δουλεύει) ·
+[📚 Δεδομένα](#δεδομένα-τι-είναι-ζωντανό-και-τι-όχι) ·
+[🛠️ Τοπικά](#τοπικά) ·
+[🚀 Deploy](#deploy) ·
+[⚖️ Άδεια](#άδεια) ·
+[🇬🇧 English](#in-english)
 
-- **Scene:** about 161k OpenStreetMap buildings within 5 km of Syntagma (about 30k at full detail in the centre, the rest merged into blocks), 180k trees and terrain from Copernicus GLO-30. The Acropolis is modelled by hand. Everything is baked into about 7 MB of static files.
-- **Live layers:** aircraft (adsb.lol), OASA buses and trolleys, scheduled metro and tram (STASY GTFS), weather (Open-Meteo), rain radar (RainViewer) and fires (NASA FIRMS).
-- **Stack:** Vite, TypeScript and three.js, with no map library. The site is static on GitHub Pages, plus one tiny Cloudflare Worker that proxies the three feeds browsers can't call directly.
+![Live data](https://img.shields.io/badge/δεδομένα-ζωντανά%20·%20ανοιχτά-2e9d58)
+![Map](https://img.shields.io/badge/χάρτης-OpenStreetMap%20·%20Copernicus-1877b8)
+![Stack](https://img.shields.io/badge/Vite%20·%20TypeScript%20·%20three.js%20·%20Cloudflare%20Worker-informational)
+![License](https://img.shields.io/badge/άδεια-MIT-c9a236)
 
-See [DATA_SOURCES.md](DATA_SOURCES.md) for every feed: what was tested, CORS, limits. See [DATA_LICENSES.md](DATA_LICENSES.md) for attribution.
+</div>
 
-## Quick start
+![Living Athens: η Ακρόπολη και το κέντρο](docs/screenshots/la-01-acropolis.png)
 
-```sh
+> Ανεξάρτητο προσωπικό project. Δεν συνδέεται με ΟΑΣΑ, ΣΤΑΣΥ, ΕΜΥ, NASA ή κανέναν πάροχο δεδομένων. Εμπνευσμένο από το [Living Boston](https://github.com/RealMithrandir/living-boston) του Philip Anderson και το [Living DC](https://living-dc.fly.dev).
+
+---
+
+## Τι είναι
+
+Μια μινιατούρα 4×4 km του κέντρου (Ακρόπολη, Σύνταγμα, Ομόνοια, Μοναστηράκι, Κολωνάκι, Λυκαβηττός), με ορίζοντα ~10 km. Ό,τι κινείται έρχεται από ζωντανά, ανοιχτά δεδομένα:
+- ✈️ τα **αεροπλάνα** από δέκτες ADS-B·
+- 🚌 τα **λεωφορεία και τρόλεϊ** από την τηλεματική του ΟΑΣΑ·
+- 🚇 το **μετρό και το τραμ** από το επίσημο πρόγραμμα της ΣΤΑΣΥ, και κάτω από τους δρόμους.
+
+Ο ουρανός ακολουθεί τον πραγματικό ήλιο, το φεγγάρι και τον καιρό, και η βροχή έρχεται από ραντάρ. Όλο το site είναι στατικό: ~8 MB δεδομένα, χωρίς backend.
+
+---
+
+## Χαρακτηριστικά
+
+### Η πόλη
+
+| | |
+|---|---|
+| ![Η πόλη από ψηλά](docs/screenshots/la-02-overview.png) | ![Βουλή και Σύνταγμα](docs/screenshots/la-03-parliament.png) |
+| **~160.000 κτήρια από το OpenStreetMap:** τα 30.000 του κέντρου σε πλήρη λεπτομέρεια, τα υπόλοιπα ως οικοδομικά τετράγωνα (LOD). Πρόσοψη με ορόφους, παράθυρα και βιτρίνες. | **5.400 τμήματα κτηρίων (Simple 3D Buildings):** η Βουλή με τις αυλές, το περιστύλιο και το χρώμα της. Δίρριχτες, τετράρριχτες, θολωτές και κυλινδρικές στέγες. |
+| ![Η Ακρόπολη τη νύχτα](docs/screenshots/la-04-night.png) | ![Λυκαβηττός](docs/screenshots/la-05-lycabettus.png) |
+| **Νύχτα:** φωτισμένα παράθυρα, φανοστάτες, η Ακρόπολη με προβολείς από κάτω και η ελληνική σημαία στο Belvedere. | **Λυκαβηττός:** πεύκα στις πλαγιές, γυμνός ασβεστόλιθος στην κορυφή, το εκκλησάκι του Αγίου Γεωργίου και το θέατρο. |
+
+**Τι υπάρχει στον χάρτη:**
+- **180.000 δέντρα:** τα χαρτογραφημένα του OSM, οι δεντροστοιχίες και διασπορά μέσα στα πάρκα.
+- **Ακρόπολη:**
+  - τα μνημεία με τα πραγματικά ύψη του OSM·
+  - ο βράχος σμιλεμένος στο έδαφος με επίπεδη κορυφή, βραχώδη ζώνη και τείχη·
+  - ασβεστολιθικές εξάρσεις και ελαιόδεντρα στις πλαγιές.
+- **Φτιαγμένα στο χέρι από φωτογραφίες:**
+  - το Τζαμί Τζισταράκη και η Παντάνασσα στο Μοναστηράκι·
+  - το σιντριβάνι της Ομόνοιας·
+  - οι στήλες του Ολυμπίου Διός.
+- **Αστικός εξοπλισμός:** φανοστάτες, παγκάκια, σημαίες, περίπτερα, αγάλματα, είσοδοι μετρό.
+- **Έδαφος:**
+  - Copernicus DEM, σε πλέγμα 5 m στο κέντρο·
+  - οι κορυφές (Λυκαβηττός, Στρέφη, Τουρκοβούνια) διορθωμένες στο πραγματικό τους υψόμετρο·
+  - το ανάγλυφο τονισμένο ×1,6.
+
+### Τα ζωντανά επίπεδα
+
+| Επίπεδο | Πηγή | Τι βλέπεις |
+|---|---|---|
+| ✈️ Αεροσκάφη | adsb.lol (ADS-B) | Μοντέλο αεροσκάφους στο πραγματικό ύψος, με φώτα ναυσιπλοΐας και ίχνος. Click: πτήση, ύψος, ταχύτητα, τύπος. |
+| 🚌 Λεωφορεία & τρόλεϊ | ΟΑΣΑ telematics | ~20 γραμμές του κέντρου, με ομαλή κίνηση πάνω στη διαδρομή. |
+| 🚇 Μετρό & τραμ | STASY GTFS | Συρμοί πάνω στις πραγματικές γραμμές, με σήμανση *πρόγραμμα*. Κάτω από το έδαφος φαίνονται μέσα από «θαμπό γυαλί». |
+| 🌤️ Καιρός | Open-Meteo | Θερμοκρασία, άνεμος, νεφοκάλυψη, σύννεφα. |
+| 🌧️ Βροχή | RainViewer | Η βροχή πέφτει εκεί που τη δείχνει το ραντάρ. |
+| 🔥 Φωτιές | NASA FIRMS | Εστίες στην Αττική, με λάμψη και καπνό. |
+
+**Η διεπαφή (στο ύφος του Living DC):**
+- Εργαλειοθήκη με συντομεύσεις:
+  - Ξενάγηση, Αρχική (`R`), Αναζήτηση (`/`), Επίπεδα (`L`), Μέρη (`P`);
+  - Ώρα της ημέρας (`T`), Λειτουργία περιβάλλοντος (`M`), Ρυθμίσεις (`,`), ΕΛ/EN, Σχετικά (`?`).
+- **Δραστηριότητα πόλης:** κάτω αριστερά, με τις τελευταίες ενημερώσεις και το «N σε κίνηση · N ζωντανές πηγές».
+- **Στρογγυλά εικονίδια:**
+  - σταθμοί μετρό και τραμ·
+  - ποδήλατα και ποδηλατόδρομοι·
+  - μουσεία, θέατρα, θέες.
+- **Κάθε μέρος κάνει μια αργή περιστροφή 360°** όταν φτάσεις.
+- **Αναζήτηση** με ελληνικά ή λατινικά («akrop» → Ακρόπολη).
+
+| Επίπεδα | Ρυθμίσεις |
+|---|---|
+| ![Επίπεδα](docs/screenshots/la-06-layers.png) | ![Ρυθμίσεις](docs/screenshots/la-07-settings.png) |
+
+### Στο κινητό
+
+<img src="docs/screenshots/la-08-mobile.png" width="300" alt="Living Athens στο κινητό" />
+
+---
+
+## Πώς δουλεύει
+
+```
+                      bake (Python, μία φορά, ~90 s)
+OSM (Geofabrik) ─┐
+Copernicus DEM ──┼──► scripts/bake.py ──► public/data/*.gz  (~8 MB: κτήρια, δέντρα, έδαφος, μετρό, εικονίδια)
+STASY GTFS ──────┘                                │
+                                                  ▼
+            browser: Vite + TypeScript + three.js (static, GitHub Pages)
+                 ▲                ▲                        ▲
+   Open-Meteo, RainViewer   Cloudflare Worker ◄── adsb.lol, OASA, NASA FIRMS
+   (απευθείας, CORS)        (μόνο proxy + cache 8–30 s)
+```
+
+- **Adapters:** κάθε πηγή είναι ένα αρχείο στο `src/adapters/` με κοινό interface (`id`, `pollMs`, `fetch()`, `attribution`).
+  - Το registry τα καλεί με backoff.
+  - Αν μια πηγή πέσει, φαίνεται «εκτός» και η σκηνή συνεχίζει κανονικά.
+- **Μετρό χωρίς ζωντανές θέσεις:** το GTFS της ΣΤΑΣΥ δεν έχει shapes, οπότε οι διαδρομές περνούν πάνω στις γραμμές του OSM και οι συρμοί κινούνται με το πρόγραμμα.
+- **Απόδοση:**
+  - πλακίδια 350 m με LOD και frustum culling, instancing για δέντρα και οχήματα·
+  - ambient occlusion τη μέρα, bloom τη νύχτα·
+  - προσαρμοστική ανάλυση, ~60 fps σε laptop.
+- **Ευχαριστίες:** η εμφάνιση, ο βράχος της Ακρόπολης και το αεροσκάφος βασίζονται στον κώδικα της πόλης του ThreadAI.
+
+---
+
+## Δεδομένα: τι είναι ζωντανό και τι όχι
+
+| Δεδομένα | Πηγή | Κατάσταση |
+|---|---|---|
+| Αεροσκάφη | adsb.lol (ODbL) | ✅ Ζωντανά, ανά 10 s |
+| Λεωφορεία, τρόλεϊ | ΟΑΣΑ telematics | ✅ Ζωντανά, ανά 20 s |
+| Μετρό, τραμ | ΣΤΑΣΥ GTFS (data.gov.gr) | 🔵 Πρόγραμμα, όχι πραγματική θέση |
+| Καιρός, ραντάρ | Open-Meteo (CC BY 4.0), RainViewer | ✅ Ζωντανά |
+| Φωτιές | NASA FIRMS | ✅ Ζωντανά (χρειάζεται δωρεάν κλειδί) |
+| Κτήρια, δρόμοι, δέντρα, εικονίδια | © OpenStreetMap contributors (ODbL) | Στατικά (bake) |
+| Έδαφος | Copernicus DEM GLO-30 | Στατικά (bake) |
+
+Περισσότερα: [`DATA_SOURCES.md`](DATA_SOURCES.md) (κάθε πηγή, CORS, όρια) · [`DATA_LICENSES.md`](DATA_LICENSES.md) (άδειες και αναφορές).
+
+---
+
+## Δομή repo
+
+```
+scripts/bake.py     bake: OSM + DEM + GTFS → public/data (uv, inline deps)
+scripts/probe.ts    npm run probe <adapter|all>: έλεγχος κάθε ζωντανής πηγής
+scripts/record.ts   βίντεο ξενάγησης (Playwright)
+public/data/        τα baked δεδομένα (~8 MB)
+src/engine/         renderer, ουρανός, έδαφος, κτήρια, στέγες, δέντρα, Ακρόπολη, ορόσημα, εξοπλισμός
+src/adapters/       μία πηγή ανά αρχείο + registry
+src/live/           οχήματα, μετρό & σήραγγες, καιρός, φωτιές, εικονίδια
+src/ui/             εργαλειοθήκη, επίπεδα, αναζήτηση, ξενάγηση, δραστηριότητα, ΕΛ/EN
+worker/             Cloudflare Worker (adsb.lol, ΟΑΣΑ, FIRMS)
+tests/              Playwright
+```
+
+## Τοπικά
+
+```bash
 npm install
-npm run dev              # http://localhost:5173 — the scene and all browser-direct layers work right away
+npm run dev                     # http://localhost:5173 (η σκηνή και οι άμεσες πηγές)
+npm run worker:dev              # proxy στο :8787 για αεροσκάφη, λεωφορεία, φωτιές
+cp .env.example .env.local      # VITE_PROXY_URL=http://localhost:8787
+
+npm run bake                    # ξανά bake (uv run scripts/bake.py), ~90 s, <2 GB RAM
+npm run probe all               # κάθε adapter απέναντι στη ζωντανή πηγή
+npm run build && npm test       # Playwright: φόρτωση, κατάσταση πηγών, κάθε θέα, κινητό
 ```
 
-Aircraft, buses and fires need the proxy. To run it locally in a second terminal:
-
-```sh
-npm run worker:dev       # http://localhost:8787 (wrangler on Node 24 via npx)
-cp .env.example .env.local   # VITE_PROXY_URL=http://localhost:8787
-```
-
-For fires, get a free key at <https://firms.modaps.eosdis.nasa.gov/api/map_key/> and put `FIRMS_MAP_KEY=...` in `worker/.dev.vars`.
-
-## Layout
-
-```
-scripts/bake.py          one-off bake: OSM + DEM + GTFS -> public/data (uv script, inline deps)
-scripts/probe.ts         npm run probe <adapter|all>: hit one live feed from Node and summarise it
-public/data/             baked assets (committed, about 7 MB)
-src/engine/              renderer, sky/sun, terrain, buildings, trees, Acropolis
-src/adapters/            one file per data source + registry.ts
-src/live/                vehicles (instancing, interpolation), metro timetable and tunnels, weather, fires
-src/ui/                  toolbar, layers, inspect card, tour, labels, EN/EL strings
-worker/                  Cloudflare Worker proxy (adsb.lol, OASA, FIRMS)
-tests/e2e.spec.ts        Playwright checks
-```
-
-### Adding a data source
-
-1. Create `src/adapters/<name>.ts` that exports `defineAdapter({ id, label, pollMs, basis, attribution, fetch })`. `fetch` returns `{ entities?, env?, raster? }`.
-2. Add it to the `ADAPTERS` list in `src/adapters/registry.ts`.
-3. Run `npm run probe <name>` against the live feed.
-
-Nothing else changes. The registry polls each source on its own interval with backoff, and shows it as **live**, **scheduled** or **offline** in the Layers panel. A failing source never breaks the scene.
-
-## Bake
-
-The scene data is committed, so you only need to rebake to refresh it.
-
-```sh
-brew install uv          # or: curl -LsSf https://astral.sh/uv/install.sh | sh
-npm run bake             # = uv run scripts/bake.py
-```
-
-What the bake does:
-- On first run it downloads the Geofabrik Greece extract (about 330 MB), two Copernicus DEM tiles, and the STASY GTFS feed into `.cache/`.
-- The full bake takes about 90 s on a laptop and peaks well under 4 GB of RAM. Reruns take about 20 s, because the parsed OSM data is cached.
-- The bake fails if the output grows past 15 MB.
-
-Notes on the source data:
-- **Building heights.** These come from OSM `height` / `building:levels`. Untagged buildings default to 4 storeys (about 13 m), with a deterministic mix of 5–6 storey blocks typical of Athens.
-- **Terrain.** Copernicus GLO-30 is a surface model, so buildings are filtered out of it in built-up areas. Parks and rock keep their real relief.
-- **Trains.** STASY's GTFS has no `shapes.txt`. Train paths are routed over OSM track between consecutive stops. The current feed's calendar covers July–August 2026, so the bake keeps one representative weekday, Saturday and Sunday.
+Για τις φωτιές χρειάζεται ένα δωρεάν `FIRMS_MAP_KEY` στο `worker/.dev.vars`. Ποτέ κλειδιά στο repo.
 
 ## Deploy
 
-### 1. Proxy Worker (Cloudflare, free plan)
+- **Site:** GitHub Pages. Κάθε push στο `main` χτίζει και ανεβάζει (`.github/workflows/pages.yml`).
+  - Για δικό σου domain: γράψε το στο `public/CNAME`.
+  - Η μεταβλητή `PROXY_URL` μπαίνει στα Actions variables.
+- **Proxy:**
 
-```sh
-npx -y -p node@24 node node_modules/wrangler/bin/wrangler.js login
-# set ALLOWED_ORIGINS in worker/wrangler.toml to your site, e.g. https://athens.example.com
-npm run worker:deploy
-npx -y -p node@24 node node_modules/wrangler/bin/wrangler.js secret put FIRMS_MAP_KEY --config worker/wrangler.toml
-```
+  ```bash
+  npm run worker:deploy
+  npx wrangler secret put FIRMS_MAP_KEY --config worker/wrangler.toml
+  ```
 
-Note the Worker URL (for example `https://living-athens-proxy.<you>.workers.dev`). The Worker only passes requests through, with 8–30 s edge caching (route shapes are cached for a day), and only for these routes:
-- `/adsb/:lat/:lon/:nm`
-- `/oasa?act=…`
-- `/oasa/locations?routes=…`
-- `/firms`
-- `/health`
+## Γνωστά κενά
 
-### 2. Site (GitHub Pages, custom domain)
+- **Μετρό:** δεν υπάρχουν ζωντανές θέσεις. Το ημερολόγιο του GTFS καλύπτει Ιούλιο–Αύγουστο 2026, οπότε χρησιμοποιείται μια τυπική καθημερινή, Σάββατο και Κυριακή.
+- **Κτήρια:** όπου το OSM δεν έχει ύψος, μπαίνουν 4–6 όροφοι (η τυπική αθηναϊκή πολυκατοικία).
+- **Ποδήλατα:** το OSM έχει λίγα δεδομένα για ποδήλατα στο κέντρο.
 
-1. In the GitHub repo, go to **Settings → Pages → Source: GitHub Actions**.
-2. Go to **Settings → Secrets and variables → Actions → Variables** and add `PROXY_URL` = your Worker URL.
-3. Custom domain:
-   - Put your domain in `public/CNAME` (one line, for example `athens.example.com`).
-   - Add a DNS `CNAME` record pointing it to `<user>.github.io`.
-   - Enable **Enforce HTTPS**.
-4. Push to `main`. `.github/workflows/pages.yml` builds and deploys.
+---
 
-## Checks
+## Άδεια
 
-```sh
-npm run probe all        # every adapter against its live feed (PROXY_URL=... for proxied ones)
-npm run build && npm test   # Playwright
-npx tsx scripts/shoot.ts http://localhost:5173/ screenshots overview acropolis   # quick screenshots
-```
+**Κώδικας:** [MIT](LICENSE). Μέρη του βασίζονται στο Living Boston (MIT), βλ. [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 
-`npm test` checks the following:
-- It loads the built site in headless Chromium.
-- It waits until every adapter reports a status.
-- It fails on any console error.
-- It screenshots every preset view, the layer panel, an inspect card, the tour, Greek mode and mobile, into `screenshots/`.
+**Δεδομένα τρίτων:** κρατούν τις δικές τους άδειες, βλ. [`DATA_LICENSES.md`](DATA_LICENSES.md).
+- © OpenStreetMap contributors (ODbL)·
+- Copernicus DEM·
+- STASY GTFS (CC BY 4.0)·
+- adsb.lol (ODbL)·
+- Open-Meteo (CC BY 4.0)·
+- RainViewer·
+- NASA FIRMS.
 
-Useful URL parameters:
-- `?view=acropolis|syntagma|omonia|lycabettus|overview|airport`
-- `?hour=21` (preview a time of day)
-- `?tour` (start the guided tour)
-- `?q=low` (force low quality)
+## In English
 
-## Licence
+**Living Athens** is a 3D miniature of central Athens brought to life by live open data.
 
-The code is MIT, see [LICENSE](LICENSE). Parts are adapted from Living Boston (MIT), see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-Data licences are in [DATA_LICENSES.md](DATA_LICENSES.md). Map data © OpenStreetMap contributors (ODbL).
+**What moves:**
+- **Planes:** from ADS-B receivers (adsb.lol).
+- **Buses and trolleys:** from OASA telematics.
+- **Metro and tram trains:** from the official STASY timetable, visible under the streets through a frosted ground.
+
+**The world around them:**
+- The sky follows the real sun, moon and weather; rain falls where the RainViewer radar sees it; NASA FIRMS shows fires in Attica.
+- About 160k OpenStreetMap buildings, with 3D parts and roof shapes at the landmarks.
+- 180k trees and Copernicus terrain.
+- A hand-tuned Acropolis with the Greek flag on the belvedere.
+
+**How it's built:**
+- A static Vite + TypeScript + three.js site on GitHub Pages.
+- One tiny Cloudflare Worker proxies the feeds browsers can't call directly.
+- A Python bake turns the open data into ~8 MB of assets.
+
+Inspired by Philip Anderson's [Living Boston](https://github.com/RealMithrandir/living-boston) and [Living DC](https://living-dc.fly.dev). Independent project, not affiliated with any data provider.
+
+**License:**
+- **Code:** MIT.
+- **Third-party data:** keeps its own licences (see `DATA_LICENSES.md`).
