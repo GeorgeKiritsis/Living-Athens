@@ -176,6 +176,8 @@ export class Engine {
   }
 
   sunDir = new THREE.Vector3(0.4, 0.7, 0.3);
+  /** keep the fog at least this far out (long shots, e.g. following a plane towards the city) */
+  fogMin = 0;
   onUserMove?: () => void;
 
   getView(): View {
@@ -254,7 +256,7 @@ export class Engine {
     // fog and shadows scale with how far out the camera is (ThreadAI's 2000..4600 m at an 1800 m view)
     const tgt = this.controls.target, dist = this.camera.position.distanceTo(tgt);
     const fog = this.scene.fog as THREE.Fog;
-    fog.near = Math.max(1400, dist * 1.1);
+    fog.near = Math.max(1400, dist * 1.1, this.fogMin);
     fog.far = fog.near + Math.max(2600, dist * 1.5);
     if (this.high) {
       const half = THREE.MathUtils.clamp(dist * 0.95, 500, 3200), sc = this.sun.shadow.camera;

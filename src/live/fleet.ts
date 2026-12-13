@@ -38,6 +38,8 @@ export class Fleet {
   ghost = new Batch(trainGeometry(6, 17.5), 200, { emissive: 0x333333 });
   tram = new Batch(trainGeometry(5, 6.4), 120);
   enabled: Record<string, boolean> = { aircraft: true, buses: true, metro: true };
+  /** planes beyond this distance from the centre are not drawn (the map ends ~10 km out) */
+  airRange = AIR_RANGE;
   shown = new Map<string, Shown>();
   private tracks = new Map<string, Track>();
   private paths = new Map<number, Path | null>();
@@ -167,7 +169,7 @@ export class Fleet {
         p.addScaledVector(t.err, k * k);
         t.pos.copy(p);
         // the model ends ~10 km out: draw planes over it and a little beyond, not ones landing 20 km away
-        if (Math.hypot(p.x, p.z) > AIR_RANGE) continue;
+        if (Math.hypot(p.x, p.z) > this.airRange) continue;
         const d = cam.distanceTo(p), scale = THREE.MathUtils.clamp(d / 2600, 1, 5);
         const climb = Number(e.props.vsFpm ?? 0) * 0.00508; // m/s
         const pitch = Math.atan2(climb, Math.max(30, e.speed ?? 60));
