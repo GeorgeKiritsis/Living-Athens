@@ -13,8 +13,7 @@ Planes, buses, trolleys, metro and tram move over a miniature of the city, under
 [Data](#data-what-is-live-and-what-isnt) ·
 [Run it locally](#run-it-locally) ·
 [Deploy](#deploy) ·
-[License](#license) ·
-[Ελληνικά](#στα-ελληνικά)
+[License](#license)
 
 ![Live data](https://img.shields.io/badge/data-live%20·%20open-2e9d58)
 ![Map](https://img.shields.io/badge/map-OpenStreetMap%20·%20Copernicus-1877b8)
@@ -234,21 +233,3 @@ For fires, put a free `FIRMS_MAP_KEY` in `worker/.dev.vars`. Never commit keys.
   - Open-Meteo (CC BY 4.0);
   - RainViewer;
   - NASA FIRMS.
-
-## Στα ελληνικά
-
-Το **Living Athens** είναι μια τρισδιάστατη μινιατούρα του κέντρου της Αθήνας που ζωντανεύει με ανοιχτά δεδομένα.
-
-**Τι κινείται:**
-- αεροπλάνα από δέκτες ADS-B·
-- λεωφορεία και τρόλεϊ από την τηλεματική του ΟΑΣΑ·
-- μετρό και τραμ με το επίσημο πρόγραμμα της ΣΤΑΣΥ, που φαίνονται και κάτω από τους δρόμους.
-
-**Ο ουρανός:** ακολουθεί τον πραγματικό ήλιο και καιρό, και η βροχή έρχεται από ραντάρ.
-
-**Στον χάρτη:**
-- ~160.000 κτήρια από το OpenStreetMap, με στέγες και χρώματα στα ορόσημα·
-- 180.000 δέντρα·
-- η Ακρόπολη με τη σημαία στο Belvedere.
-
-Είναι στατικό site (Vite, TypeScript, three.js) με έναν μικρό Cloudflare Worker για τις πηγές χωρίς CORS. Ανεξάρτητο project, χωρίς σχέση με κανέναν πάροχο δεδομένων.
