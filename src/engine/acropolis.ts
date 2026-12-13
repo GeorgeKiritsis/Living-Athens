@@ -4,6 +4,7 @@ import { fetchJson } from './pack.ts';
 import { RELIEF } from './terrain.ts';
 import { toX, toZ } from './geo.ts';
 import { shared } from './uniforms.ts';
+import { buildRock } from './acrorock.ts';
 
 /*
  * The Acropolis, ported from ThreadAI's landing city: every monument from OSM building / building:part
@@ -42,8 +43,11 @@ export async function buildAcropolis(heightAt: (x: number, z: number) => number)
   // ---- the rock itself is carved into the terrain by the bake (level plateau, cliffs, talus); here only
   // limestone outcrops break through the cliff face and the slopes, as on Lycabettus
   const rockMat = new THREE.MeshStandardMaterial({ roughness: 1, flatShading: true, emissive: '#6b4a1e', emissiveIntensity: 0 });
+  const cliff = buildRock(rk.r, rk.top, heightAt);
+  cliff.userData.inspect = { kind: 'landmark', name: 'Acropolis' };
+  group.add(cliff);
+  // scree: fallen blocks at the foot of the cliffs
   const rock = outcrops(rk.r, Y(rk.top), heightAt, rockMat);
-  rock.userData.inspect = { kind: 'landmark', name: 'Acropolis' };
   group.add(rock);
 
   // ---- the monuments, at their real OSM heights (min_height lifts the parts that start above ground)
@@ -110,15 +114,15 @@ function outcrops(edge: number[], top: number, heightAt: (x: number, z: number) 
     while (per[i + 1] < t) i++;
     const [ax, az] = pts[i], [bx, bz] = pts[(i + 1) % pts.length], f = (t - per[i]) / (per[i + 1] - per[i] || 1);
     const dx = bx - ax, dz = bz - az, l = Math.hypot(dx, dz) || 1, nx = (sgn * dz) / l, nz = (-sgn * dx) / l;
-    const out = 3 + Math.pow(rnd(), 1.6) * 34; // most hug the cliff face, a few roll down the talus
+    const out = 14 + Math.pow(rnd(), 1.4) * 40; // fallen blocks on the talus below the cliffs
     const x = ax + dx * f + nx * out, z = az + dz * f + nz * out;
     const y = heightAt(x, z);
-    if (top - y < 6) continue; // never on the rim itself
-    const big = out < 10 ? 2.5 + rnd() * 3.5 : 1.2 + rnd() * 2.8;
+    if (top - y < 30) continue; // only below the cliffs
+    const big = 0.8 + rnd() * 2.4;
     sc.set(big * (1 + rnd() * 0.8), big * (0.7 + rnd() * 0.9), big * (0.8 + rnd() * 0.6));
     q.setFromEuler(e.set(rnd() * 0.6, rnd() * 6.28, rnd() * 0.6));
     mesh.setMatrixAt(n, m4.compose(v.set(x, y + big * 0.2, z), q, sc));
-    mesh.setColorAt(n, c.set(out < 10 ? '#C4AE88' : '#B8A47F').offsetHSL(0, 0, (rnd() - 0.5) * 0.1));
+    mesh.setColorAt(n, c.set('#B5A68A').offsetHSL(0, 0, (rnd() - 0.5) * 0.1));
     n++;
   }
   mesh.count = n;
