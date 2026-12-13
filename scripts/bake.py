@@ -47,6 +47,7 @@ BUDGET_MB = 15
 
 PBF_URL = "https://download.geofabrik.de/europe/greece-latest.osm.pbf"
 GTFS_URL = "https://data.gov.gr/dataset/4e897a75-975a-4ce7-af65-f32ea01f93b9/resource/5e3858ee-d9ba-48c2-9015-744ea160976d/download/stasy_gtfs.zip"
+LAND_URL = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_land.geojson"
 DEM_URL = "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N{lat:02d}_00_E{lon:03d}_00_DEM/Copernicus_DSM_COG_10_N{lat:02d}_00_E{lon:03d}_00_DEM.tif"
 
 # Acropolis summit: OSM footprints here are replaced by hand-built temples in the client.
@@ -757,6 +758,25 @@ def bake_places(osm, named):
     return write_json("places.json.gz", {"places": places, "buildings": named[:400]})
 
 
+def bake_inset():
+    """Simplified coastline of Greece and its seas for the earthquake/fire inset map (Natural Earth, public domain)."""
+    from shapely import box, simplify
+    from shapely.geometry import shape
+
+    land = json.loads(fetch(LAND_URL, "ne_10m_land.geojson").read_text())
+    bx = box(19, 34, 30, 42)
+    rings = []
+    for f in land["features"]:
+        g = shape(f["geometry"])
+        if not g.intersects(bx):
+            continue
+        g = simplify(g.intersection(bx), 0.012)
+        for poly in getattr(g, "geoms", [g]):
+            if poly.geom_type == "Polygon" and poly.area > 0.0004:
+                rings.append([round(v, 3) for xy in poly.exterior.coords for v in xy])
+    return write_json("inset.json.gz", {"bbox": [19, 34, 30, 42], "rings": rings})
+
+
 def main():
     global T0
     T0 = time.perf_counter()
@@ -791,6 +811,7 @@ def main():
     sizes += bake_rails(osm)
     sizes += bake_metro(osm, terrain, stats)
     sizes += bake_places(osm, named)
+    sizes += bake_inset()
 
     meta = {"center": CENTER, "ext": EXT, "mid": MID, "core": CORE, "grid": GRID, "ground": {"far": EXT, "core": 2048},
             "acropolis": ACROPOLIS, "generated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "stats": stats,
