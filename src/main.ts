@@ -5,6 +5,8 @@ import { Terrain } from './engine/terrain.ts';
 import { loadBuildings } from './engine/buildings.ts';
 import { loadTrees } from './engine/trees.ts';
 import { buildAcropolis, buildOlympieion } from './engine/acropolis.ts';
+import { loadProps } from './engine/props.ts';
+import { loadLandmarks } from './engine/landmarks.ts';
 import { dataUrl, fetchBytes } from './engine/pack.ts';
 import { toLat, toLon } from './engine/geo.ts';
 import { VIEWS, type ViewName } from './views.ts';
@@ -33,9 +35,9 @@ async function boot() {
   const heightAt = (x: number, z: number) => terrain.heightAt(x, z);
   // preset views look at the (exaggerated) ground, not a fixed height
   for (const v of Object.values(VIEWS)) v.target[1] = heightAt(v.target[0], v.target[2]) + 25;
-  const [bld, trees, acro] = await Promise.all([loadBuildings(), loadTrees(), buildAcropolis(heightAt)]);
+  const [bld, trees, acro, props, marks] = await Promise.all([loadBuildings(), loadTrees(), buildAcropolis(heightAt), loadProps(), loadLandmarks(heightAt)]);
   const acropolis = acro.group, olympieion = buildOlympieion(heightAt);
-  engine.scene.add(bld.group, trees.group, acropolis, olympieion);
+  engine.scene.add(bld.group, trees.group, acropolis, olympieion, props.group, marks.group);
 
   // live data
   const ctx: AdapterContext = { proxy: import.meta.env.VITE_PROXY_URL || undefined, get: getWithTimeout, data: fetchBytes };
@@ -48,7 +50,7 @@ async function boot() {
   engine.scene.add(fleet.group, fx.group, hazards.group);
   metroData(ctx).then((d) => fleet.setMetro(d)).catch((e) => console.warn('metro data', e));
 
-  const ui = new App(engine, registry, fleet, hazards, heightAt, [acropolis, olympieion, fx.group]);
+  const ui = new App(engine, registry, fleet, hazards, heightAt, [acropolis, olympieion, marks.group, fx.group]);
   let firstQuakes = true;
   registry.on((s) => {
     const d = s.data;
@@ -87,6 +89,8 @@ async function boot() {
     document.body.classList.toggle('night', engine.night > 0.5);
     bld.setNight(shared.uLamps.value, engine.camera.position.distanceTo(engine.controls.target));
     acro.setNight(shared.uLamps.value);
+    props.tick(engine.camera, engine.controls.target, shared.uLamps.value);
+    marks.tick(engine.camera.position.distanceTo(engine.controls.target), shared.uLamps.value);
     fx.night = engine.night;
     // vehicles keep their lights on after dark (the Acropolis floodlights live in its own shader)
     const lamps = shared.uLamps.value;

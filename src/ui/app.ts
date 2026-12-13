@@ -195,7 +195,7 @@ export class App {
   private renderViews() {
     const names: Record<ViewName, [string, string]> = {
       overview: ['Overview', 'Επισκόπηση'], acropolis: ['Acropolis', 'Ακρόπολη'], syntagma: ['Syntagma', 'Σύνταγμα'],
-      omonia: ['Omonia', 'Ομόνοια'], lycabettus: ['Lycabettus', 'Λυκαβηττός'], airport: ['Airport approach', 'Προσέγγιση αεροδρομίου'],
+      omonia: ['Omonia', 'Ομόνοια'], lycabettus: ['Lycabettus', 'Λυκαβηττός'], parliament: ['Parliament', 'Βουλή'], monastiraki: ['Monastiraki', 'Μοναστηράκι'], city: ['Kolonaki & Lycabettus', 'Κολωνάκι & Λυκαβηττός'], airport: ['Airport approach', 'Προσέγγιση αεροδρομίου'],
     };
     this.viewsPanel.innerHTML = `<h2>${t('views')}</h2><div class="chips">${(Object.keys(VIEWS) as ViewName[]).map((v) => `<button data-view="${v}">${names[v][getLang() === 'el' ? 1 : 0]}</button>`).join('')}</div>`;
     this.viewsPanel.querySelectorAll<HTMLButtonElement>('button').forEach((b) => (b.onclick = () => { this.following = null; this.engine.flyTo(VIEWS[b.dataset.view as ViewName]); }));

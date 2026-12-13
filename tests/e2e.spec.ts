@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 
-const VIEWS = ['overview', 'acropolis', 'syntagma', 'lycabettus', 'omonia', 'airport'];
+const VIEWS = ['overview', 'acropolis', 'syntagma', 'parliament', 'monastiraki', 'lycabettus', 'omonia', 'city', 'airport'];
 const OK = ['live', 'scheduled', 'offline'];
 
 function watchConsole(page: Page) {
