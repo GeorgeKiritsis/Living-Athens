@@ -14,6 +14,7 @@ import { Registry } from './adapters/registry.ts';
 import { getWithTimeout, type AdapterContext } from './adapters/types.ts';
 import { metroData } from './adapters/metro.ts';
 import { Fleet } from './live/fleet.ts';
+import { buildTunnels } from './live/tunnels.ts';
 import { WeatherFx } from './live/weather-fx.ts';
 import { Hazards } from './live/hazards.ts';
 import { App } from './ui/app.ts';
@@ -42,13 +43,14 @@ async function boot() {
   // live data
   const ctx: AdapterContext = { proxy: import.meta.env.VITE_PROXY_URL || undefined, get: getWithTimeout, data: fetchBytes };
   const registry = new Registry(ctx);
-  const fleet = new Fleet(ctx, heightAt, () => engine.now(), engine.overlay);
+  const fleet = new Fleet(ctx, heightAt, () => engine.now(), engine.overlay, engine.underground);
+  engine.underground.add(new THREE.AmbientLight('#ffffff', 2.2));
   const fx = new WeatherFx();
   fx.group.name = 'weather-fx';
   fx.group.userData.fx = fx;
   const hazards = new Hazards(heightAt);
   engine.scene.add(fleet.group, fx.group, hazards.group);
-  metroData(ctx).then((d) => fleet.setMetro(d)).catch((e) => console.warn('metro data', e));
+  metroData(ctx).then((d) => { fleet.setMetro(d); engine.underground.add(buildTunnels(d, heightAt)); }).catch((e) => console.warn('metro data', e));
 
   const ui = new App(engine, registry, fleet, hazards, heightAt, [acropolis, olympieion, marks.group, fx.group]);
   let firstQuakes = true;

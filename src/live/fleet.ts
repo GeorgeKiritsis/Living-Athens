@@ -34,7 +34,7 @@ export class Fleet {
   bus = new Batch(busGeometry(12), 600);
   trolley = new Batch(busGeometry(12), 300);
   metro = new Batch(trainGeometry(6, 17.5), 200);
-  ghost = new Batch(trainGeometry(6, 17.5), 200, { transparent: true, opacity: 0.38, emissive: 0x222222 });
+  ghost = new Batch(trainGeometry(6, 17.5), 200, { emissive: 0x333333 });
   tram = new Batch(trainGeometry(5, 6.4), 120);
   enabled: Record<string, boolean> = { aircraft: true, buses: true, metro: true };
   shown = new Map<string, Shown>();
@@ -43,10 +43,11 @@ export class Fleet {
   private metroData: MetroData | null = null;
   private col = new THREE.Color();
 
-  constructor(private ctx: AdapterContext, private heightAt: (x: number, z: number) => number, private now: () => number, overlay: THREE.Object3D) {
+  constructor(private ctx: AdapterContext, private heightAt: (x: number, z: number) => number, private now: () => number, overlay: THREE.Object3D, public underground: THREE.Object3D = new THREE.Group()) {
     this.air = new PlanePool(this.group, overlay);
-    for (const b of [this.bus, this.trolley, this.metro, this.ghost, this.tram]) this.group.add(b.mesh);
-    this.ghost.mesh.renderOrder = 2;
+    for (const b of [this.bus, this.trolley, this.metro, this.tram]) this.group.add(b.mesh);
+    // underground trains live in their own layer, seen through the frosted ground (engine.underground)
+    this.underground.add(this.ghost.mesh);
   }
 
   setMetro(d: MetroData) { this.metroData = d; }
