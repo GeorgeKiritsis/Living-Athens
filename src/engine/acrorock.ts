@@ -99,9 +99,13 @@ export function buildRock(edge: number[], topReal: number, heightAt: (x: number,
         const ledge = Math.max(0, Math.sin(y * 0.19 + fbm(s * 0.05, 0) * 6)) * 1.6;
         out += (frac + ledge) * Math.sin(Math.PI * Math.min(1, t * 1.1));
         y += (fbm(s * 0.21 + 7, y * 0.05) - 0.5) * 3 * (1 - t);
+        // the bake carves its own (smooth) cliff ~6 m out: stay in front of it so it never shows through
+        out = Math.max(out, 2.5 + 4 * Math.min(1, t * 3) + foot * 0.25 * t);
         b = 1;
       }
-      pos.push(x0 + nx * out, y, z0 + nz * out);
+      const fx = x0 + nx * out, fz = z0 + nz * out;
+      if (k > 2) y = Math.max(y, heightAt(fx, fz) + 0.4);
+      pos.push(fx, y, fz);
       vv.push(v);
       band.push(b);
     }
@@ -165,9 +169,8 @@ export function buildRock(edge: number[], topReal: number, heightAt: (x: number,
         }`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         {
-          // floodlights at the foot: warm, strongest on the lower walls and the upper face, fading up and down
-          float up = clamp((vRW.y - (uTop - 70.0)) / 70.0, 0.0, 1.0);
-          float glow = smoothstep(0.0, 0.35, up) * (1.0 - 0.55 * smoothstep(0.75, 1.0, up));
+          // floodlights at the foot light the whole face, a little less on the parapet and where it meets the slope
+          float glow = (1.0 - 0.35 * smoothstep(0.1, 0.0, vV)) * (1.0 - smoothstep(0.82, 1.0, vV));
           totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.68, 0.36) * glow * uLamps * 0.75;
         }`);
   };
