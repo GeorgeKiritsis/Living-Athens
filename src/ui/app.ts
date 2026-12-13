@@ -148,10 +148,10 @@ export class App {
     if (w.tempC != null) {
       const code = Number(w.code), desc = (WMO[code] ?? WMO[Math.floor(code / 10) * 10] ?? ['', ''])[l === 'el' ? 1 : 0];
       const dir = COMPASS[l][Math.round(Number(w.windDir) / 45) % 8];
-      wx = ` · ${Math.round(Number(w.tempC))} °C ${desc}, ${l === 'el' ? 'άνεμος' : 'wind'} ${Number(w.windMps).toFixed(0)} m/s ${dir}`;
+      wx = `${Math.round(Number(w.tempC))} °C ${desc}, ${l === 'el' ? 'άνεμος' : 'wind'} ${Number(w.windMps).toFixed(0)} m/s ${dir}`;
     }
-    const preview = this.engine.timeOffset !== 0 ? ` · <button class="link now">${t('nowLive')}</button>` : '';
-    this.status.innerHTML = `<b>${time}</b> ${date}<span class="wx">${wx}</span>${preview}`;
+    const preview = this.engine.timeOffset !== 0 ? `<button class="link now">${t('nowLive')}</button>` : '';
+    this.status.innerHTML = `<b>${time}</b> ${date}${wx ? `<span class="wx">${wx}</span>` : ''}${preview}`;
     this.status.querySelector('.now')?.addEventListener('click', () => this.animateTime(0));
   }
 
