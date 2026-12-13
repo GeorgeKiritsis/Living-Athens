@@ -8,7 +8,8 @@ import type { Entity } from '../adapters/types.ts';
 import type { AdapterContext } from '../adapters/types.ts';
 import { routeShape } from '../adapters/buses.ts';
 import { toX, toZ } from '../engine/geo.ts';
-import { aircraftGeometry, busGeometry, trainGeometry, Batch } from './models.ts';
+import { busGeometry, trainGeometry, Batch } from './models.ts';
+import { PlanePool } from './aircraft-model.ts';
 import { trainsAt, pointAt, type MetroData } from './metro-sim.ts';
 
 const EXT = 10240;
@@ -29,7 +30,7 @@ export interface Shown { id: string; kind: Entity['kind']; pos: THREE.Vector3; h
 
 export class Fleet {
   group = new THREE.Group();
-  air = new Batch(aircraftGeometry(), 400);
+  air: PlanePool;
   bus = new Batch(busGeometry(12), 600);
   trolley = new Batch(busGeometry(12), 300);
   metro = new Batch(trainGeometry(6, 17.5), 200);
@@ -42,9 +43,9 @@ export class Fleet {
   private metroData: MetroData | null = null;
   private col = new THREE.Color();
 
-  constructor(private ctx: AdapterContext, private heightAt: (x: number, z: number) => number, private now: () => number) {
-    this.air.mesh.name = 'aircraft';
-    for (const b of [this.air, this.bus, this.trolley, this.metro, this.ghost, this.tram]) this.group.add(b.mesh);
+  constructor(private ctx: AdapterContext, private heightAt: (x: number, z: number) => number, private now: () => number, overlay: THREE.Object3D) {
+    this.air = new PlanePool(this.group, overlay);
+    for (const b of [this.bus, this.trolley, this.metro, this.ghost, this.tram]) this.group.add(b.mesh);
     this.ghost.mesh.renderOrder = 2;
   }
 
@@ -52,7 +53,7 @@ export class Fleet {
 
   /** Vehicles glow softly at night so they stay readable against the dark city. */
   setNightGlow(k: number) {
-    for (const b of [this.air, this.bus, this.trolley, this.metro, this.tram]) {
+    for (const b of [this.bus, this.trolley, this.metro, this.tram]) {
       const m = b.mesh.material as THREE.MeshLambertMaterial;
       m.emissive.setScalar(0.55 * k);
     }
@@ -151,7 +152,8 @@ export class Fleet {
     const wall = Date.now(), now = performance.now();
     const cam = camera.position;
     this.shown.clear();
-    for (const b of [this.air, this.bus, this.trolley, this.metro, this.ghost, this.tram]) b.begin();
+    for (const b of [this.bus, this.trolley, this.metro, this.ghost, this.tram]) b.begin();
+    this.air.begin();
 
     for (const [id, t] of this.tracks) {
       const e = t.e;
@@ -163,11 +165,10 @@ export class Fleet {
         t.pos.copy(p);
         // the model ends ~10 km out: draw planes over it and a little beyond, not ones landing 20 km away
         if (Math.hypot(p.x, p.z) > AIR_RANGE) continue;
-        const d = cam.distanceTo(p), scale = THREE.MathUtils.clamp(d / 2200, 1, 7);
+        const d = cam.distanceTo(p), scale = THREE.MathUtils.clamp(d / 2600, 1, 5);
         const climb = Number(e.props.vsFpm ?? 0) * 0.00508; // m/s
         const pitch = Math.atan2(climb, Math.max(30, e.speed ?? 60));
-        this.col.setHex(0xf4f6f8);
-        this.air.push(id, p.x, p.y, p.z, e.heading ?? 0, scale, this.col, pitch);
+        this.air.get(id).place(p, e.heading ?? 0, pitch, scale, now);
         this.shown.set(id, { id, kind: e.kind, pos: p, heading: e.heading ?? 0, entity: e, label: e.label, props: e.props });
       } else {
         if (!this.enabled.buses) continue;
@@ -214,12 +215,19 @@ export class Fleet {
         });
       }
     }
-    for (const b of [this.air, this.bus, this.trolley, this.metro, this.ghost, this.tram]) b.end();
+    for (const b of [this.bus, this.trolley, this.metro, this.ghost, this.tram]) b.end();
+    this.air.end();
   }
 
   /** Raycast pick: returns the shown vehicle under the pointer. */
   pick(ray: THREE.Raycaster): Shown | null {
-    const meshes = [this.air, this.bus, this.trolley, this.metro, this.ghost, this.tram];
+    const planeHit = ray.intersectObjects(this.air.meshes.filter((m) => m.visible), true)[0];
+    if (planeHit) {
+      let o: THREE.Object3D | null = planeHit.object;
+      while (o && !o.userData.id) o = o.parent;
+      if (o) return this.shown.get(o.userData.id) ?? null;
+    }
+    const meshes = [this.bus, this.trolley, this.metro, this.ghost, this.tram];
     let best: { d: number; id: string } | null = null;
     for (const b of meshes) {
       if (!b.mesh.count) continue;
