@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { toX, toZ } from '../engine/geo.ts';
 import { getLang } from './i18n.ts';
 
-interface Label { el: string; en: string; x: number; z: number; y: number; rank: number; node: HTMLElement }
+interface Label { el: string; en: string; x: number; z: number; y: number; rank: number; node: HTMLElement; hidden?: boolean }
 
 /** Landmarks drawn as map labels (rank 0 = always, higher = only when closer). */
 export const LANDMARKS: [string, string, number, number, number][] = [
@@ -35,7 +35,9 @@ export class Labels {
   private items: Label[] = [];
   private v = new THREE.Vector3();
 
-  constructor(private root: HTMLElement, heightAt: (x: number, z: number) => number) {
+  private frame = 0;
+
+  constructor(private root: HTMLElement, private heightAt: (x: number, z: number) => number) {
     for (const [el, en, lat, lon, rank] of LANDMARKS) {
       const x = toX(lon), z = toZ(lat);
       const node = document.createElement('div');
@@ -51,12 +53,27 @@ export class Labels {
     for (const it of this.items) it.node.textContent = l === 'el' ? it.el : it.en;
   }
 
+  private occluded(cam: THREE.Vector3, it: Label) {
+    const N = 40;
+    for (let i = 2; i < N - 1; i++) {
+      const t = i / N, x = cam.x + (it.x - cam.x) * t, y = cam.y + (it.y - cam.y) * t, z = cam.z + (it.z - cam.z) * t;
+      // buildings add ~15 m over the ground in the city
+      if (this.heightAt(x, z) + 14 > y) return true;
+    }
+    return false;
+  }
+
   tick(camera: THREE.PerspectiveCamera, w: number, h: number) {
+    this.frame++;
     for (const it of this.items) {
       this.v.set(it.x, it.y, it.z);
       const d = camera.position.distanceTo(this.v);
       this.v.project(camera);
-      const vis = this.v.z < 1 && Math.abs(this.v.x) < 1.05 && Math.abs(this.v.y) < 1.05 && d < [16000, 6000, 2600][it.rank];
+      let vis = this.v.z < 1 && Math.abs(this.v.x) < 1.05 && Math.abs(this.v.y) < 1.05 && d < [16000, 6000, 2600][it.rank];
+      // not drawn on top of everything: hidden when the ground (a hill, the rock) is in the way.
+      // Checked every few frames by marching along the sight line over the height field.
+      if (vis && (this.frame + it.rank) % 4 === 0) it.hidden = this.occluded(camera.position, it);
+      if (it.hidden) vis = false;
       it.node.style.opacity = vis ? '1' : '0';
       if (vis) it.node.style.transform = `translate(${((this.v.x + 1) / 2) * w}px, ${((1 - this.v.y) / 2) * h}px) translate(-50%, -50%)`;
     }
