@@ -4,8 +4,8 @@ import { RELIEF } from './terrain.ts';
 import { LOD_NEAR, LOD_FAR } from './buildings.ts';
 
 // ThreadAI's low-poly canopies: flat-shaded icosahedra in a handful of greens
-const LEAVES = ['#7FA06A', '#8DAE74', '#6F9460', '#9BB97F', '#86A86C'].map((c) => new THREE.Color(c));
-const PINES = ['#5F8A56', '#6A9460', '#557F4E'].map((c) => new THREE.Color(c));
+const LEAVES = ['#819D4C', '#8AA653', '#738F44', '#94AE5C', '#6E8A3F'].map((c) => new THREE.Color(c));
+const PINES = ['#5E6446', '#566B3E', '#4F6138'].map((c) => new THREE.Color(c));
 // broadleaf, pine, cypress, olive/scrub: canopy width and height multipliers
 const SHAPE = [[1, 1.1], [1.25, 0.8], [0.45, 2.0], [0.85, 0.8]];
 const hash = (i: number) => { const x = Math.sin(i * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };

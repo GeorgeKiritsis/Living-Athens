@@ -10,11 +10,11 @@ import { Roof, frameOf, roofHeight, roofMesh } from './roofs.ts';
  * so the GPU culls by frustum, and levels of detail like a game: every building near the camera, merged blocks
  * further out, nothing inside the far fog.
  */
-const WALL = new THREE.Color('#F6F8FA');
-const YARD = new THREE.Color('#D9DEE3');
-const ROOFS_NEAR = ['#E3A27E', '#E9B98F', '#EED3A2', '#F1E2C6', '#DD9473', '#F3EADB'].map((c) => new THREE.Color(c));
-const ROOFS_FAR = ['#D5E3F1', '#E3EBF4', '#EEF2F7', '#C9DBEE', '#EDE3C4', '#F4F6F9'].map((c) => new THREE.Color(c));
-const CHURCH = new THREE.Color('#C98A5E');
+const WALL = new THREE.Color('#D6CEBB'); // Living DC's warm stone
+const YARD = new THREE.Color('#B9B09C');
+const ROOFS_NEAR = ['#B8775D', '#C08A6A', '#AEA592', '#B9B19D', '#A86B55', '#C6BEA9'].map((c) => new THREE.Color(c)); // brick and terracotta around Plaka
+const ROOFS_FAR = ['#AEA592', '#A39A87', '#B7AF9C', '#988F7C', '#BDB5A2', '#8F8A80'].map((c) => new THREE.Color(c));
+const CHURCH = new THREE.Color('#B06E52');
 export const LOD_NEAR = 2300; // beyond this a tile shows merged blocks instead of buildings
 export const LOD_FAR = 9000; // beyond this a tile is not drawn
 const PARTHENON = { x: toX(23.72661), z: toZ(37.97153) };

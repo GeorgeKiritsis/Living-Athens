@@ -116,9 +116,9 @@ function theatre(m: Mark) {
 function pool(m: Mark) {
   const R = Math.max(6, m.len);
   return mergeGeometries([
-    P(new THREE.CylinderGeometry(R * 1.55, R * 1.55, 3, 48).translate(0, 0.45 - 1.5, 0), '#86AD6A'),
+    P(new THREE.CylinderGeometry(R * 1.55, R * 1.55, 3, 48).translate(0, 0.45 - 1.5, 0), '#B2C470'),
     P(new THREE.LatheGeometry([[R, 0.3], [R, 0.95], [R - 0.5, 0.95], [R - 0.5, 0.5]].map(([r, y]) => new THREE.Vector2(r, y)), 48), '#E7E1D3'),
-    P(new THREE.CircleGeometry(R - 0.5, 48).rotateX(-Math.PI / 2).translate(0, 0.75, 0), '#5E9BC4'),
+    P(new THREE.CircleGeometry(R - 0.5, 48).rotateX(-Math.PI / 2).translate(0, 0.75, 0), '#2F8A82'),
   ])!;
 }
 
