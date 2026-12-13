@@ -68,19 +68,24 @@ const S = {
 
 export type Key = keyof typeof S;
 
-let lang: Lang = (() => {
-  try {
-    const saved = localStorage.getItem('lang');
-    if (saved === 'en' || saved === 'el') return saved;
-  } catch { /* storage blocked */ }
-  return navigator.language?.startsWith('el') ? 'el' : 'en';
-})();
+// the live site is English only
+let lang: Lang = 'en';
 
 export const getLang = () => lang;
 export function setLang(l: Lang) {
-  lang = l;
+  lang = l === 'el' ? 'en' : l;
   try { localStorage.setItem('lang', l); } catch { /* storage blocked */ }
   document.documentElement.lang = l;
 }
 export const t = (k: Key) => S[k][lang];
 export const pick = (v: { en: string; el: string }) => v[lang];
+
+/** Greek names from the feeds (GTFS stops, some OSM names) shown in Latin letters, title case. */
+const GR: Record<string, string> = { α: 'a', β: 'v', γ: 'g', δ: 'd', ε: 'e', ζ: 'z', η: 'i', θ: 'th', ι: 'i', κ: 'k', λ: 'l', μ: 'm', ν: 'n', ξ: 'x', ο: 'o', π: 'p', ρ: 'r', σ: 's', ς: 's', τ: 't', υ: 'y', φ: 'f', χ: 'ch', ψ: 'ps', ω: 'o' };
+export function latin(s: string) {
+  if (!/[\u0370-\u03ff\u1f00-\u1fff]/.test(s)) return s;
+  const plain = s.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase()
+    .replace(/ου/g, 'ou').replace(/αι/g, 'ai').replace(/ει/g, 'ei').replace(/οι/g, 'oi').replace(/μπ/g, 'b').replace(/ντ/g, 'nt').replace(/γγ/g, 'ng')
+    .replace(/[α-ω]/g, (c) => GR[c] ?? c);
+  return plain.replace(/(^|[\s\-(.'])(\p{L})/gu, (m) => m.toUpperCase());
+}

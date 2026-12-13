@@ -78,9 +78,7 @@ test('layers panel, inspect and tour', async ({ page }) => {
   await expect(page.locator('.tour')).toBeVisible();
   await page.waitForTimeout(3500);
   await page.screenshot({ path: 'screenshots/e2e-tour.png' });
-  await page.click('[data-act="lang"]');
-  await expect(page.locator('.brand h1')).toHaveText('Ζωντανή Αθήνα');
-  await page.screenshot({ path: 'screenshots/e2e-greek.png' });
+  await expect(page.locator('[data-act="lang"]')).toHaveCount(0);
   expect(errors, errors.join('\n')).toEqual([]);
 });
 

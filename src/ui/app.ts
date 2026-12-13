@@ -8,7 +8,7 @@ import { POI_KINDS, type Poi } from '../live/pois.ts';
 import { toX, toZ } from '../engine/geo.ts';
 import { athensParts } from '../adapters/athens-time.ts';
 import { VIEWS, type ViewName } from '../views.ts';
-import { t, pick, getLang, setLang, type Key } from './i18n.ts';
+import { t, pick, getLang, setLang, latin, type Key } from './i18n.ts';
 import { Labels, LANDMARKS } from './labels.ts';
 import { Tour } from './tour.ts';
 import { Activity } from './activity.ts';
@@ -89,7 +89,7 @@ export class App {
       <nav class="toolbar panel" aria-label="Controls">
         ${btn('tour', 'Take the tour', '', 'primary')}${btn('home', 'Home', 'R')}${btn('search', 'Search', '/')}${btn('layers', 'Layers', 'L')}
         ${btn('places', 'Places', 'P')}${btn('time', 'Time of day', 'T')}${btn('ambient', 'Ambient mode', 'M')}${btn('settings', 'Settings', ',')}
-        <button data-act="lang" class="lang" data-tip="Ελληνικά / English" aria-label="Language"></button>${btn('about', 'About', '?')}
+${btn('about', 'About', '?')}
       </nav>
       ${(['search', 'layers', 'places', 'time', 'settings', 'about'] as Drawer[]).map((d) => `<section class="panel drawer ${d}" hidden></section>`).join('')}
       <aside class="panel card" hidden></aside>
@@ -175,7 +175,6 @@ export class App {
     const tips: Record<string, [string, string]> = { tour: ['Take the tour', 'Ξενάγηση'], home: ['Home', 'Αρχική θέση'], search: ['Search', 'Αναζήτηση'], layers: ['Layers', 'Επίπεδα'],
       places: ['Places', 'Μέρη'], time: ['Time of day', 'Ώρα της ημέρας'], ambient: ['Ambient mode', 'Λειτουργία περιβάλλοντος'], settings: ['Settings', 'Ρυθμίσεις'], about: ['About', 'Σχετικά'] };
     this.root.querySelectorAll<HTMLElement>('.toolbar [data-act]').forEach((b) => { const tp = tips[b.dataset.act!]; if (tp) { b.dataset.tip = tp[l === 'el' ? 1 : 0]; b.setAttribute('aria-label', b.dataset.tip); } });
-    (this.root.querySelector('[data-act="lang"]') as HTMLElement).textContent = l === 'en' ? 'ΕΛ' : 'EN';
     this.labels.relabel();
     this.renderStatus();
     this.renderPlaces();
@@ -315,10 +314,10 @@ export class App {
   }
 
   private searchIndex() {
-    const out: { name: string; sub: string; x: number; z: number; kind: string }[] = [];
+    const out: { name: string; sub: string; x: number; z: number; kind: string; alt?: string }[] = [];
     const l = getLang();
     for (const [el, en, lat, lon] of LANDMARKS) out.push({ name: l === 'el' ? el : en, sub: l === 'el' ? 'Μέρος' : 'Place', x: toX(lon), z: toZ(lat), kind: 'place' });
-    for (const [k, list] of Object.entries(this.more.pois.byKind)) for (const p of list) if (p.en || p.el) out.push({ name: l === 'el' ? p.el : p.en, sub: pick(POI_KINDS[k]?.label ?? { en: k, el: k }) + (p.lines ? ` · ${p.lines.join(' ')}` : ''), x: p.x, z: p.z, kind: k });
+    for (const [k, list] of Object.entries(this.more.pois.byKind)) for (const p of list) if (p.en || p.el) out.push({ name: latin(p.en || p.el), alt: p.el, sub: pick(POI_KINDS[k]?.label ?? { en: k, el: k }) + (p.lines ? ` · ${p.lines.join(' ')}` : ''), x: p.x, z: p.z, kind: k });
     return out;
   }
 
@@ -333,7 +332,7 @@ export class App {
       .replace(/ph/g, 'f').replace(/c(?!h)/g, 'k').replace(/y/g, 'i').replace(/ou/g, 'u');
     const run = () => {
       const q = norm(input.value.trim());
-      const hits = q ? idx.filter((r) => norm(r.name).includes(q)).slice(0, 12) : [];
+      const hits = q ? idx.filter((r) => norm(r.name).includes(q) || (r.alt && norm(r.alt).includes(q))).slice(0, 12) : [];
       list.innerHTML = hits.map((h, i) => `<li><button data-i="${i}"><span>${esc(h.name)}</span><em>${esc(h.sub)}</em></button></li>`).join('');
       list.querySelectorAll<HTMLButtonElement>('button').forEach((b) => (b.onclick = () => {
         const h = hits[Number(b.dataset.i)], cur = this.engine.getView();
@@ -410,7 +409,7 @@ export class App {
       const r = cv.getBoundingClientRect();
       this.ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), this.engine.camera);
       const p = this.pickPoi(e.clientX - r.left, e.clientY - r.top, r.width, r.height);
-      if (p) return this.select({ kind: 'poi', poi: p, name: getLang() === 'el' ? p.el : p.en });
+      if (p) return this.select({ kind: 'poi', poi: p, name: latin(p.en || p.el) });
       const v = this.fleet.pick(this.ray);
       if (v) return this.select({ kind: v.kind, id: v.id, shown: v, entity: v.entity });
       const h = this.hazards.pick(this.ray);
@@ -526,7 +525,7 @@ export class App {
 
 const fmtH = (h: number) => `${String(Math.floor(h)).padStart(2, '0')}:${String(Math.floor((h % 1) * 60)).padStart(2, '0')}`;
 const lineColour = (id: string) => ({ M1: '#00a651', M2: '#e2231a', M3: '#0072bc' } as Record<string, string>)[id] ?? '#f39200';
-const titleCase = (s: string) => s.toLocaleLowerCase('el').replace(/(^|[\s-])(\p{L})/gu, (m) => m.toLocaleUpperCase('el'));
+const titleCase = (s: string) => latin(s.toLocaleLowerCase('el')).replace(/(^|[\s-])(\p{L})/gu, (m) => m.toUpperCase());
 export function ago(ms: number) {
   const s = Math.max(0, Math.round(ms / 1000));
   if (s < 60) return `${s} s`;
