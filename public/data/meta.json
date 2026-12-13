@@ -1,0 +1,31 @@
+{
+ "center": [
+  37.975,
+  23.735
+ ],
+ "ext": 10240,
+ "mid": 5000,
+ "core": 2000,
+ "grid": 20,
+ "ground": {
+  "far": 10240,
+  "core": 2048
+ },
+ "acropolis": [
+  37.9705,
+  23.7237,
+  37.9725,
+  23.729
+ ],
+ "generated": "2026-12-13T15:56:31Z",
+ "stats": {
+  "roads": 84376,
+  "buildings": 103293,
+  "buildings_osm": 161073,
+  "trees": 180000,
+  "trees_osm": 12887,
+  "trees_rows": 4899,
+  "metro_lines": 5
+ },
+ "bytes": 6607526
+}
