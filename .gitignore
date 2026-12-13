@@ -9,3 +9,6 @@ playwright-report/
 screenshots/
 *.log
 .DS_Store
+.env.local
+.env.*.local
+worker/.dev.vars
