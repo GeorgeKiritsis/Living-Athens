@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { dataUrl, fetchPack } from './pack.ts';
+import { shared } from './uniforms.ts';
 
 /** Relief is exaggerated so the hills read from above as they do from the street (as in ThreadAI); building heights stay real. */
 export const RELIEF = 1.6;
@@ -70,14 +71,20 @@ export class Terrain {
     g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     g.setIndex(new THREE.BufferAttribute(idx, 1));
     g.computeVertexNormals();
-    const mat = new THREE.MeshStandardMaterial({ map, roughness: 1, metalness: 0, polygonOffset: lift === 0, polygonOffsetFactor: 2, polygonOffsetUnits: 4 });
+    const mat = new THREE.MeshStandardMaterial({ map, emissive: '#000000', roughness: 1, metalness: 0, polygonOffset: lift === 0, polygonOffsetFactor: 2, polygonOffsetUnits: 4 });
     const edge = this.ext;
     mat.onBeforeCompile = (sh) => {
+      sh.uniforms.uAcro = shared.uAcro; sh.uniforms.uAcroGlow = shared.uAcroGlow;
       sh.vertexShader = sh.vertexShader
-        .replace('#include <common>', '#include <common>\nvarying vec2 vXZ;')
-        .replace('#include <project_vertex>', '#include <project_vertex>\nvXZ = (modelMatrix * vec4(transformed, 1.0)).xz;');
+        .replace('#include <common>', '#include <common>\nvarying vec2 vXZ; varying float vY;')
+        .replace('#include <project_vertex>', '#include <project_vertex>\nvXZ = (modelMatrix * vec4(transformed, 1.0)).xz; vY = (modelMatrix * vec4(transformed, 1.0)).y;');
       sh.fragmentShader = sh.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying vec2 vXZ;')
+        .replace('#include <common>', '#include <common>\nvarying vec2 vXZ; varying float vY; uniform vec4 uAcro; uniform float uAcroGlow;')
+        // the Acropolis rock floodlit at night: warm light on the cliffs, strongest just under the rim
+        .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+          float ad = length(vXZ - uAcro.xy);
+          float band = smoothstep(uAcro.z + 90.0, uAcro.z + 10.0, ad) * smoothstep(uAcro.w - 75.0, uAcro.w - 8.0, vY);
+          totalEmissiveRadiance += vec3(1.0, 0.66, 0.32) * diffuseColor.rgb * band * uAcroGlow * 0.55;`)
         // the map fades into the haze at its edge instead of stopping in mid-air
         .replace('#include <fog_fragment>', `#include <fog_fragment>
           #ifdef USE_FOG
