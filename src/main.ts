@@ -15,6 +15,7 @@ import { getWithTimeout, type AdapterContext } from './adapters/types.ts';
 import { metroData } from './adapters/metro.ts';
 import { Fleet } from './live/fleet.ts';
 import { buildTunnels } from './live/tunnels.ts';
+import { loadPois } from './live/pois.ts';
 import { WeatherFx } from './live/weather-fx.ts';
 import { Hazards } from './live/fires.ts';
 import { App } from './ui/app.ts';
@@ -36,9 +37,10 @@ async function boot() {
   const heightAt = (x: number, z: number) => terrain.heightAt(x, z);
   // preset views look at the (exaggerated) ground, not a fixed height
   for (const v of Object.values(VIEWS)) v.target[1] = heightAt(v.target[0], v.target[2]) + 25;
-  const [bld, trees, acro, props, marks] = await Promise.all([loadBuildings(), loadTrees(), buildAcropolis(heightAt), loadProps(), loadLandmarks(heightAt)]);
+  const [bld, trees, acro, props, marks, pois] = await Promise.all([loadBuildings(), loadTrees(), buildAcropolis(heightAt), loadProps(), loadLandmarks(heightAt), loadPois()]);
+  pois.drape(heightAt);
   const acropolis = acro.group, olympieion = buildOlympieion(heightAt);
-  engine.scene.add(bld.group, trees.group, acropolis, olympieion, props.group, marks.group);
+  engine.scene.add(bld.group, trees.group, acropolis, olympieion, props.group, marks.group, pois.group);
 
   // live data
   const ctx: AdapterContext = { proxy: import.meta.env.VITE_PROXY_URL || undefined, get: getWithTimeout, data: fetchBytes };
@@ -52,7 +54,8 @@ async function boot() {
   engine.scene.add(fleet.group, fx.group, hazards.group);
   metroData(ctx).then((d) => { fleet.setMetro(d); engine.underground.add(buildTunnels(d, heightAt)); }).catch((e) => console.warn('metro data', e));
 
-  const ui = new App(engine, registry, fleet, hazards, heightAt, [acropolis, olympieion, marks.group, fx.group]);
+  const ui = new App(engine, registry, fleet, hazards, heightAt, [acropolis, olympieion, marks.group, fx.group], { pois, props: props.group });
+  ui.applyLayerDefaults();
   registry.on((s) => {
     const d = s.data;
     if (s.status === 'offline' || !d) return;
