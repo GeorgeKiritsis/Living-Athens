@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { dataUrl, fetchPack } from './pack.ts';
+import { shared } from './uniforms.ts';
 
 /** Height grid + two draped ground textures (whole map, and a sharper one for the centre). */
 export class Terrain {
@@ -56,6 +57,26 @@ export class Terrain {
     g.setIndex(new THREE.BufferAttribute(idx, 1));
     g.computeVertexNormals();
     const mat = new THREE.MeshLambertMaterial({ map, polygonOffset: lift > 0, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+    const edge = this.ext;
+    mat.onBeforeCompile = (sh) => {
+      sh.uniforms.uLamps = shared.uLamps;
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec2 vXZ;')
+        .replace('#include <project_vertex>', '#include <project_vertex>\nvXZ = (modelMatrix * vec4(transformed, 1.0)).xz;');
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying vec2 vXZ; uniform float uLamps;')
+        // streets glow at night: the baked map draws roads and squares as its lightest, least saturated pixels
+        .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+          float lo = min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b));
+          float road = smoothstep(0.74, 0.86, lo);
+          totalEmissiveRadiance += vec3(1.0, 0.58, 0.26) * road * uLamps * 0.3;`)
+        // the map fades into the haze at its edge instead of stopping in mid-air
+        .replace('#include <fog_fragment>', `#include <fog_fragment>
+          #ifdef USE_FOG
+          float e = max(abs(vXZ.x), abs(vXZ.y));
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, smoothstep(${(edge - 4200).toFixed(1)}, ${(edge - 150).toFixed(1)}, e));
+          #endif`);
+    };
     const mesh = new THREE.Mesh(g, mat);
     mesh.receiveShadow = true;
     return mesh;

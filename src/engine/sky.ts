@@ -84,6 +84,6 @@ export function skyAt(ms: number, w: Weather): SkyState {
     night: S(0, -10, a),
     lamps: S(3.5, -3.5, a + (thick > 0.6 ? -2.5 : 0)),
     sunAlt: a,
-    fogDensity: 0.000035 + S(12000, 500, vis) * 0.00022 + thick * 0.00002,
+    fogDensity: 0.000062 + S(12000, 500, vis) * 0.00022 + thick * 0.00002,
   };
 }
