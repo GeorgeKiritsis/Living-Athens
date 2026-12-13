@@ -119,7 +119,7 @@ export function buildingMaterial() {
         if (vTag > 0.0 && abs(vWN.y) < 0.5) {
           // far away, lit windows blend into a warm glow instead of vanishing
           float far = 1.0 - smoothstep(0.12, 0.35, max(fwidth(dot(vWP.xz, vec2(-vWN.z, vWN.x)) / 3.4), fwidth(vWP.y / 3.2)));
-          totalEmissiveRadiance += vec3(1.0, 0.7, 0.4) * uLamps * 0.09 * (1.0 - far);
+          totalEmissiveRadiance += vec3(1.0, 0.7, 0.4) * uLamps * 0.035 * (1.0 - far);
         }
         if (win > 0.0) {
           float r = hh(cell + vTag * 97.0);
