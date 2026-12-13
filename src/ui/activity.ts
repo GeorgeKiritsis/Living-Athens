@@ -37,9 +37,11 @@ export class Activity {
     else if (id === 'fires') text = n ? { en: `${n} fire hotspots in Attica`, el: `${n} εστίες φωτιάς στην Αττική` } : { en: 'No active fires in Attica', el: 'Καμία ενεργή φωτιά στην Αττική' };
     if (!text) return;
     this.feed.unshift({ t: Date.now(), text, tone: s.status === 'offline' ? 'offline' : s.status === 'scheduled' ? 'scheduled' : 'live' });
-    this.feed.length = Math.min(this.feed.length, 5);
+    this.feed.length = Math.min(this.feed.length, 12);
     this.render();
   }
+
+  private open = true;
 
   render() {
     const l = getLang(), now = Date.now();
@@ -48,13 +50,13 @@ export class Activity {
     const states = [...this.registry.states.values()];
     const live = states.filter((s) => s.status === 'live').length;
     const sched = states.some((s) => s.status === 'scheduled');
-    const off = states.filter((s) => s.status === 'offline').map((s) => pick(s.adapter.label));
     const line = l === 'el'
       ? `${moving} σε κίνηση · ${live} ζωντανές πηγές${sched ? ' · μετρό με πρόγραμμα' : ''}`
       : `${moving} moving · ${live} sources live${sched ? ' · metro scheduled' : ''}`;
-    const age = (t: number) => { const s = Math.round((now - t) / 1000); return s < 60 ? `${s}s` : `${Math.round(s / 60)}′`; };
-    const items = this.feed.filter((f) => now - f.t < 5 * 60e3)
-      .map((f) => `<li class="${f.tone}" style="opacity:${Math.max(0.35, 1 - (now - f.t) / 300e3).toFixed(2)}"><span>${f.text[l]}</span><em>${age(f.t)}</em></li>`).join('');
-    this.el.innerHTML = `${items ? `<ol>${items}</ol>` : ''}<div><p class="line"><i class="dot"></i>${line}</p></div>${off.length ? `<p class="off">${l === 'el' ? 'Εκτός' : 'Offline'}: ${off.join(', ')}</p>` : ''}`;
+    const age = (t: number) => { const s = Math.round((now - t) / 1000); return s < 60 ? `${s}s` : s < 3600 ? `${Math.round(s / 60)} min` : `${Math.round(s / 3600)} h`; };
+    const items = this.feed.slice(0, 6).map((f) => `<li class="${f.tone}"><time>${age(f.t)}</time><span>${f.text[l]}</span></li>`).join('');
+    this.el.innerHTML = `<button class="head">${l === 'el' ? 'Δραστηριότητα πόλης' : 'City activity'} <i>${this.open ? '▾' : '▸'}</i></button>
+      ${this.open && items ? `<ol>${items}</ol>` : ''}<p class="line"><i class="dot"></i>${line}</p>`;
+    (this.el.querySelector('.head') as HTMLButtonElement).onclick = () => { this.open = !this.open; this.render(); };
   }
 }
