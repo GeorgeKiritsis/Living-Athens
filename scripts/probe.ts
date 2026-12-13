@@ -29,13 +29,13 @@ for (const a of list) {
     const ms = Math.round(performance.now() - t0);
     const kinds: Record<string, number> = {};
     for (const e of r.entities ?? []) kinds[e.kind] = (kinds[e.kind] ?? 0) + 1;
-    console.log(`✔ ${a.id.padEnd(9)} ${a.basis.padEnd(9)} ${ms} ms  entities=${r.entities?.length ?? 0} ${JSON.stringify(kinds)}`);
+    console.log(`ok   ${a.id.padEnd(9)} ${a.basis.padEnd(9)} ${ms} ms  entities=${r.entities?.length ?? 0} ${JSON.stringify(kinds)}`);
     if (r.entities?.length) console.log('   e.g.', JSON.stringify(r.entities[0]).slice(0, 220));
     if (r.env) console.log('   env', JSON.stringify(r.env).slice(0, 220));
     if (r.raster) console.log('   raster', r.raster.map((x) => x.url).join(' '));
   } catch (e) {
     failed++;
-    console.log(`✘ ${a.id.padEnd(9)} offline: ${e instanceof Error ? e.message : e}`);
+    console.log(`FAIL ${a.id.padEnd(9)} offline: ${e instanceof Error ? e.message : e}`);
   }
 }
 process.exit(failed && id && id !== 'all' ? 1 : 0);

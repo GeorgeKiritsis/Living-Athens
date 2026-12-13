@@ -7,14 +7,14 @@
 **Central Athens in 3D, brought to life by live open data.**
 Planes, buses, trolleys, metro and tram move over a miniature of the city, under the real sun, weather and rain.
 
-[✨ Features](#features) ·
-[📸 Screenshots](#screenshots) ·
-[🧭 How it works](#how-it-works) ·
-[📚 Data](#data-what-is-live-and-what-isnt) ·
-[🛠️ Run it locally](#run-it-locally) ·
-[🚀 Deploy](#deploy) ·
-[⚖️ License](#license) ·
-[🇬🇷 Ελληνικά](#στα-ελληνικά)
+[Features](#features) ·
+[Screenshots](#screenshots) ·
+[How it works](#how-it-works) ·
+[Data](#data-what-is-live-and-what-isnt) ·
+[Run it locally](#run-it-locally) ·
+[Deploy](#deploy) ·
+[License](#license) ·
+[Ελληνικά](#στα-ελληνικά)
 
 ![Live data](https://img.shields.io/badge/data-live%20·%20open-2e9d58)
 ![Map](https://img.shields.io/badge/map-OpenStreetMap%20·%20Copernicus-1877b8)
@@ -39,9 +39,9 @@ Planes, buses, trolleys, metro and tram move over a miniature of the city, under
 - Lycabettus.
 
 **What moves on it, all from live open data:**
-- ✈️ **Aircraft:** from community ADS-B receivers, at their real altitude.
-- 🚌 **Buses and trolleys:** from OASA's telematics, gliding along their routes between reports.
-- 🚇 **Metro and tram:** from the official STASY timetable. Trains under the streets show through a frosted ground.
+- **Aircraft:** from community ADS-B receivers, at their real altitude.
+- **Buses and trolleys:** from OASA's telematics, gliding along their routes between reports.
+- **Metro and tram:** from the official STASY timetable. Trains under the streets show through a frosted ground.
 
 **The sky:**
 - It follows the real sun, moon and weather.
@@ -82,12 +82,12 @@ Planes, buses, trolleys, metro and tram move over a miniature of the city, under
 
 | Layer | Source | What you see |
 |---|---|---|
-| ✈️ Aircraft | adsb.lol (ADS-B) | An airliner model at its real altitude, nav lights and a contrail. Click for callsign, altitude, speed, type. |
-| 🚌 Buses & trolleys | OASA telematics | ~20 lines through the centre, snapped to their routes. Click for line, route, vehicle. |
-| 🚇 Metro & tram | STASY GTFS | Trains on the real track, marked *scheduled*, visible under the streets. |
-| 🌤️ Weather | Open-Meteo | Temperature, wind, cloud cover and clouds. |
-| 🌧️ Rain | RainViewer | Rain falls where the radar shows it. |
-| 🔥 Fires | NASA FIRMS | Hotspots in Attica with glow and smoke. |
+| Aircraft | adsb.lol (ADS-B) | An airliner model at its real altitude, nav lights and a contrail. Click for callsign, altitude, speed, type. |
+| Buses & trolleys | OASA telematics | ~20 lines through the centre, snapped to their routes. Click for line, route, vehicle. |
+| Metro & tram | STASY GTFS | Trains on the real track, marked *scheduled*, visible under the streets. |
+| Weather | Open-Meteo | Temperature, wind, cloud cover and clouds. |
+| Rain | RainViewer | Rain falls where the radar shows it. |
+| Fires | NASA FIRMS | Hotspots in Attica with glow and smoke. |
 
 ### Interface (after Living DC)
 
@@ -158,11 +158,11 @@ STASY GTFS ──────┘                                │
 
 | Data | Source | Status |
 |---|---|---|
-| Aircraft | adsb.lol (ODbL) | ✅ Live, every 10 s |
-| Buses, trolleys | OASA telematics | ✅ Live, every 20 s |
-| Metro, tram | STASY GTFS (data.gov.gr) | 🔵 Timetable, not a real position |
-| Weather, radar | Open-Meteo (CC BY 4.0), RainViewer | ✅ Live |
-| Fires | NASA FIRMS | ✅ Live (needs a free key) |
+| Aircraft | adsb.lol (ODbL) | Live, every 10 s |
+| Buses, trolleys | OASA telematics | Live, every 20 s |
+| Metro, tram | STASY GTFS (data.gov.gr) | Timetable, not a real position |
+| Weather, radar | Open-Meteo (CC BY 4.0), RainViewer | Live |
+| Fires | NASA FIRMS | Live (needs a free key) |
 | Buildings, roads, trees, icons | © OpenStreetMap contributors (ODbL) | Static (baked) |
 | Terrain | Copernicus DEM GLO-30 | Static (baked) |
 
