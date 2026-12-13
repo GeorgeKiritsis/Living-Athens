@@ -92,7 +92,9 @@ export class Terrain {
             float onCliff = smoothstep(0.35, 0.6, steep) * smoothstep(uAcro.w - 55.0, uAcro.w - 35.0, vY);
             float onRock = near * max(onTop, onCliff);
             float strata = 0.5 + 0.5 * sin(vY * 0.55 + sin(vXZ.x * 0.05) * 1.5 + cos(vXZ.y * 0.04));
-            vec3 top = vec3(0.86, 0.82, 0.73);
+            float mott = 0.5 + 0.5 * sin(vXZ.x * 0.13 + sin(vXZ.y * 0.09) * 2.0) * cos(vXZ.y * 0.11 - vXZ.x * 0.04);
+            float grain = fract(sin(dot(floor(vXZ * 0.7), vec2(12.9898, 78.233))) * 43758.5453);
+            vec3 top = mix(vec3(0.78, 0.73, 0.63), vec3(0.84, 0.79, 0.69), mott) * (0.96 + 0.06 * grain);
             vec3 cliff = mix(vec3(0.70, 0.61, 0.47), vec3(0.60, 0.51, 0.39), strata);
             vec3 stone = mix(top, cliff, onCliff * (1.0 - onTop));
             diffuseColor.rgb = mix(diffuseColor.rgb, stone, onRock);
@@ -101,7 +103,7 @@ export class Terrain {
         .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
           float ad = length(vXZ - uAcro.xy);
           float band = smoothstep(uAcro.z + 90.0, uAcro.z + 10.0, ad) * smoothstep(uAcro.w - 75.0, uAcro.w - 8.0, vY);
-          totalEmissiveRadiance += vec3(1.0, 0.66, 0.32) * diffuseColor.rgb * band * uAcroGlow * 0.55;`)
+          totalEmissiveRadiance += vec3(1.0, 0.66, 0.32) * diffuseColor.rgb * band * uAcroGlow * 0.55 * smoothstep(uAcro.w - 30.0, uAcro.w - 2.0, vY);`)
         // the map fades into the haze at its edge instead of stopping in mid-air
         .replace('#include <fog_fragment>', `#include <fog_fragment>
           #ifdef USE_FOG
