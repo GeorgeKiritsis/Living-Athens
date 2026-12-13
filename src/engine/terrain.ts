@@ -76,10 +76,23 @@ export class Terrain {
     mat.onBeforeCompile = (sh) => {
       sh.uniforms.uAcro = shared.uAcro; sh.uniforms.uAcroGlow = shared.uAcroGlow;
       sh.vertexShader = sh.vertexShader
-        .replace('#include <common>', '#include <common>\nvarying vec2 vXZ; varying float vY;')
-        .replace('#include <project_vertex>', '#include <project_vertex>\nvXZ = (modelMatrix * vec4(transformed, 1.0)).xz; vY = (modelMatrix * vec4(transformed, 1.0)).y;');
+        .replace('#include <common>', '#include <common>\nvarying vec2 vXZ; varying float vY; varying vec3 vWP;')
+        .replace('#include <project_vertex>', '#include <project_vertex>\nvWP = (modelMatrix * vec4(transformed, 1.0)).xyz; vXZ = vWP.xz; vY = vWP.y;');
       sh.fragmentShader = sh.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying vec2 vXZ; varying float vY; uniform vec4 uAcro; uniform float uAcroGlow;')
+        .replace('#include <common>', '#include <common>\nvarying vec2 vXZ; varying float vY; varying vec3 vWP; uniform vec4 uAcro; uniform float uAcroGlow;')
+        // on the Acropolis rock the map texture (paths, stretched pixels on the cliffs) gives way to plain stone
+        .replace('#include <map_fragment>', `#include <map_fragment>
+          {
+            float ad0 = length(vXZ - uAcro.xy);
+            float onRock = smoothstep(uAcro.z + 95.0, uAcro.z + 55.0, ad0) * smoothstep(uAcro.w - 70.0, uAcro.w - 45.0, vY);
+            vec3 wn = normalize(cross(dFdx(vWP), dFdy(vWP)));
+            float steep = 1.0 - abs(wn.y);
+            float strata = 0.5 + 0.5 * sin(vY * 0.55 + sin(vXZ.x * 0.05) * 1.5 + cos(vXZ.y * 0.04));
+            vec3 top = vec3(0.86, 0.82, 0.73);
+            vec3 cliff = mix(vec3(0.70, 0.61, 0.47), vec3(0.60, 0.51, 0.39), strata);
+            vec3 stone = mix(top, cliff, smoothstep(0.08, 0.3, steep));
+            diffuseColor.rgb = mix(diffuseColor.rgb, stone, onRock);
+          }`)
         // the Acropolis rock floodlit at night: warm light on the cliffs, strongest just under the rim
         .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
           float ad = length(vXZ - uAcro.xy);
