@@ -50,13 +50,18 @@ test('layers panel, inspect and tour', async ({ page }) => {
   const errors = watchConsole(page);
   await page.goto('/?view=syntagma&hour=13');
   await ready(page);
-  await page.click('[data-act="layers"]');
-  await expect(page.locator('.drawer.layers li')).toHaveCount(6);
+  await page.click('.welcome .go').catch(() => {});
+  await page.keyboard.press('l');
+  await expect(page.locator('.drawer.layers')).toBeVisible();
+  expect(await page.locator('.drawer.layers input.switch').count()).toBeGreaterThan(10);
   await page.screenshot({ path: 'screenshots/e2e-layers.png' });
-  // badges show the status of every layer
-  const badges = await page.locator('.drawer.layers .badge').allTextContents();
-  expect(badges.length).toBe(6);
-  await page.click('[data-act="layers"]');
+  await page.keyboard.press('Escape');
+  // settings, time and search open from the keyboard too
+  for (const [k, cls] of [[',', 'settings'], ['t', 'time'], ['/', 'search']]) {
+    await page.keyboard.press(k);
+    await expect(page.locator(`.drawer.${cls}`)).toBeVisible();
+    await page.keyboard.press('Escape');
+  }
   // inspect the nearest metro/tram train through the app API (instanced meshes are hard to click blindly)
   const picked = await page.evaluate(() => {
     const a = (window as any).__athens;
