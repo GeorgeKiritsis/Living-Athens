@@ -100,7 +100,7 @@ export function buildRock(edge: number[], topReal: number, heightAt: (x: number,
         out += (frac + ledge) * Math.sin(Math.PI * Math.min(1, t * 1.1));
         y += (fbm(s * 0.21 + 7, y * 0.05) - 0.5) * 3 * (1 - t);
         // the bake carves its own (smooth) cliff ~6 m out: stay in front of it so it never shows through
-        out = Math.max(out, 2.5 + 4 * Math.min(1, t * 3) + foot * 0.25 * t);
+        out = Math.max(out, 1.5 + 3 * Math.min(1, t * 3));
         b = 1;
       }
       const fx = x0 + nx * out, fz = z0 + nz * out;

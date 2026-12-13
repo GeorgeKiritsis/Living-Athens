@@ -230,12 +230,17 @@ def sculpt(X, Z, H, plat):
     ang = np.arctan2(pz - c.y, px - c.x)
     west = np.clip((np.cos(ang - np.pi) - 0.965) / 0.02, 0, 1)
     dd = np.maximum(0, d + noise * 0.4)
-    cliff = 42 * (1 - np.exp(-dd / 2.2)) + 0.75 * dd
+    cliff = 30 * (1 - np.exp(-dd / 2.2)) + 0.5 * dd
     ramp = 0.32 * dd + 4 * (1 - np.exp(-dd / 6))
     drop = cliff * (1 - west) + ramp * west
     target = top - drop
     h = H[m]
-    out = np.where(d <= 0, top, np.maximum(h, target))
+    # at the foot of the cliffs the DEM still has the old rounded hill, which would bury the cliff face:
+    # cut it down to the cliff line, then blend back into the natural slope further out
+    w = np.clip((dd - 14) / 40, 0, 1)
+    w = w * w * (3 - 2 * w)
+    carved = np.minimum(h, target) * (1 - w) + np.maximum(h * 0 + np.minimum(h, target), np.minimum(h, top - 30)) * 0 + h * w
+    out = np.where(d <= 0, top, carved)
     H = H.copy()
     H[m] = out
     return H
