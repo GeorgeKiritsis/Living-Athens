@@ -41,7 +41,7 @@ export class Labels {
       const node = document.createElement('div');
       node.className = `label r${rank}`;
       root.appendChild(node);
-      this.items.push({ el, en, x, z, y: heightAt(x, z) + (rank === 0 ? 60 : 30), rank, node });
+      this.items.push({ el, en, x, z, y: heightAt(x, z) + (rank === 0 ? 28 : 18), rank, node });
     }
     this.relabel();
   }
