@@ -47,7 +47,6 @@ BUDGET_MB = 15
 
 PBF_URL = "https://download.geofabrik.de/europe/greece-latest.osm.pbf"
 GTFS_URL = "https://data.gov.gr/dataset/4e897a75-975a-4ce7-af65-f32ea01f93b9/resource/5e3858ee-d9ba-48c2-9015-744ea160976d/download/stasy_gtfs.zip"
-LAND_URL = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_land.geojson"
 DEM_URL = "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N{lat:02d}_00_E{lon:03d}_00_DEM/Copernicus_DSM_COG_10_N{lat:02d}_00_E{lon:03d}_00_DEM.tif"
 
 # Acropolis summit: ordinary building extrusion skips it; its monuments are baked separately from their OSM parts.
@@ -227,7 +226,7 @@ def sculpt(X, Z, H, plat):
     noise = np.sin(px * 0.11 + np.cos(pz * 0.07) * 2.3) * np.cos(pz * 0.13 - px * 0.05) * 3.0
     dd = np.maximum(0, d + noise * 0.8)
     # ~26 m of cliff in the first 12 m, then a 35% talus slope
-    drop = 26 * (1 - np.exp(-dd / 5.0)) + 0.35 * dd
+    drop = 28 * (1 - np.exp(-dd / 5.0)) + 0.7 * dd
     target = top - drop + np.where(d > 0, noise * np.exp(-dd / 20), 0)
     h = H[m]
     out = np.where(d <= 0, top, np.maximum(h, target))
@@ -863,7 +862,7 @@ def bake_ground(osm, stats, terrain=None):
             img.paste(Image.new("RGB", rock.size, (214, 206, 186)), (round((lx - 300 + half) * s), round((lz - 300 + half) * s)), rock)
         if minor and PLATEAU:
             from shapely import Polygon as SPoly
-            for buf, colr in ((24, (190, 174, 144)), (9, (176, 160, 130)), (0, (226, 216, 194))):
+            for buf, colr in ((150, (176, 184, 122)), (60, (168, 178, 112)), (0, (226, 216, 194))):  # scrubby hillside, then the plateau
                 g = PLATEAU["poly"].buffer(buf, join_style=1) if buf else PLATEAU["poly"]
                 dr.polygon([PX(x, z) for x, z in g.exterior.coords], fill=colr)
         if minor:
@@ -943,6 +942,17 @@ def bake_trees(osm, terrain: Terrain, sea, stats, cap=180_000):
     if PLATEAU:
         from shapely import contains_xy
         arr = arr[~contains_xy(PLATEAU["poly"].buffer(14), arr[:, 0], arr[:, 1])]
+        ring = PLATEAU["poly"].buffer(170).difference(PLATEAU["poly"].buffer(18))
+        x0, z0, x1, z1 = ring.bounds
+        cand = np.column_stack([rng.uniform(x0, x1, 9000), rng.uniform(z0, z1, 9000)])
+        cand = cand[contains_xy(ring, cand[:, 0], cand[:, 1])]
+        # keep it to open ground: not on buildings (the city buildings list is not here, so stay above the streets)
+        hc = terrain.at(cand[:, 0], cand[:, 1])
+        cand = cand[hc > 82][:1400]
+        types = rng.choice([1, 3, 2, 0], size=len(cand), p=[0.4, 0.3, 0.15, 0.15])
+        hts = np.where(types == 3, 4 + rng.random(len(cand)) * 3, np.where(types == 2, 9 + rng.random(len(cand)) * 5, 7 + rng.random(len(cand)) * 6))
+        arr = np.vstack([arr, np.column_stack([cand, hts, types]).astype(np.float32)])
+        log(f"acropolis slopes: {len(cand)} trees")
     # Lycabettus' crest is bare limestone: no trees above ~225 m within 260 m of the summit
     lx, lz = to_xz(*LYCABETTUS)
     ty = terrain.at(arr[:, 0], arr[:, 1])
@@ -1177,25 +1187,6 @@ def bake_places(osm, named):
     return write_json("places.json.gz", {"places": places, "buildings": named[:400]})
 
 
-def bake_inset():
-    """Simplified coastline of Greece and its seas for the earthquake/fire inset map (Natural Earth, public domain)."""
-    from shapely import box, simplify
-    from shapely.geometry import shape
-
-    land = json.loads(fetch(LAND_URL, "ne_10m_land.geojson").read_text())
-    bx = box(19, 34, 30, 42)
-    rings = []
-    for f in land["features"]:
-        g = shape(f["geometry"])
-        if not g.intersects(bx):
-            continue
-        g = simplify(g.intersection(bx), 0.012)
-        for poly in getattr(g, "geoms", [g]):
-            if poly.geom_type == "Polygon" and poly.area > 0.0004:
-                rings.append([round(v, 3) for xy in poly.exterior.coords for v in xy])
-    return write_json("inset.json.gz", {"bbox": [19, 34, 30, 42], "rings": rings})
-
-
 def main():
     global T0
     T0 = time.perf_counter()
@@ -1233,7 +1224,6 @@ def main():
     sizes += bake_metro(osm, terrain, stats)
     sizes += bake_places(osm, named)
     sizes += bake_props(osm, terrain)
-    sizes += bake_inset()
 
     meta = {"center": CENTER, "ext": EXT, "mid": MID, "core": CORE, "grid": GRID, "ground": {"far": EXT, "core": 2048},
             "acropolis": ACROPOLIS, "generated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "stats": stats,
