@@ -5,6 +5,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { skyAt, type SkyState, type Weather } from './sky.ts';
 import { shared } from './uniforms.ts';
 
@@ -16,9 +17,9 @@ export interface View { target: [number, number, number]; dist: number; polar: n
  * the sun itself sits where the real sun is.
  */
 const C = {
-  skyDay: ['#2F5F91', '#8FB0D0', '#DCE6EF'], skyNight: ['#030814', '#0B1A33', '#2A3550'],
-  fog: '#C3D3E3', fogN: '#0F1B2E',
-  hemiSky: '#ffffff', hemiSkyN: '#6f86bf', hemiGround: '#c8d4e0', hemiGroundN: '#0a1120',
+  skyDay: ['#6F93B4', '#B9CAD3', '#E2E4DF'], skyNight: ['#030814', '#0B1A33', '#2A3550'],
+  fog: '#D9DAD2', fogN: '#0F1B2E',
+  hemiSky: '#ffffff', hemiSkyN: '#6f86bf', hemiGround: '#cfc4b0', hemiGroundN: '#0a1120',
   sun: '#ffecd2', sunN: '#9db4ff',
 };
 
@@ -27,6 +28,11 @@ export class Engine {
   scene = new THREE.Scene();
   /** drawn after ambient occlusion so AO never smears small bright things (nav lights) */
   overlay = new THREE.Scene();
+  /** the metro below the streets: rendered on its own, then shown through a frosted, blurred ground */
+  underground = new THREE.Scene();
+  xray = 1;
+  private underRT = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
+  private frost: ShaderPass | null = null;
   camera: THREE.PerspectiveCamera;
   controls: OrbitControls;
   sun = new THREE.DirectionalLight(C.sun, 2.8);
@@ -67,7 +73,7 @@ export class Engine {
     this.camera = new THREE.PerspectiveCamera(30, 1, 10, 60000);
     this.controls = new OrbitControls(this.camera, canvas);
     Object.assign(this.controls, { enableDamping: true, dampingFactor: 0.07, rotateSpeed: 0.5, screenSpacePanning: false, minDistance: 80, maxDistance: 16000, maxPolarAngle: Math.PI / 2 - 0.1, zoomToCursor: true });
-    this.controls.addEventListener('start', () => (this.fly = null));
+    this.controls.addEventListener('start', () => { this.fly = null; this.spin = null; });
 
     // sky: a vertical gradient, blue overhead to a pale horizon, deepening to navy at night
     this.skyCanvas.width = 2; this.skyCanvas.height = 512;
@@ -98,6 +104,9 @@ export class Engine {
       this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0, 0.3, 0.92);
       this.bloom.enabled = false;
       this.composer.addPass(this.bloom);
+      this.frost = new ShaderPass(FROST);
+      this.frost.uniforms.tUnder.value = this.underRT.texture;
+      this.composer.addPass(this.frost);
       const marks = new RenderPass(this.overlay, this.camera);
       marks.clear = false;
       this.composer.addPass(marks);
@@ -111,6 +120,10 @@ export class Engine {
     const w = this.canvas.clientWidth || 1, h = this.canvas.clientHeight || 1;
     this.renderer.setSize(w, h, false);
     this.composer?.setSize(w, h);
+    // a third of the resolution: the upscale itself is part of the blur
+    const pr = this.renderer.getPixelRatio();
+    this.underRT.setSize(Math.max(1, Math.round((w * pr) / 3)), Math.max(1, Math.round((h * pr) / 3)));
+    this.frost?.uniforms.uTexel.value.set(1 / this.underRT.width, 1 / this.underRT.height);
     this.camera.aspect = w / h;
     this.camera.fov = w / h < 1 ? 48 : 30;
     this.camera.updateProjectionMatrix();
@@ -173,7 +186,13 @@ export class Engine {
     this.camera.lookAt(this.controls.target);
   }
 
-  flyTo(to: View, dur = 2600) { this.fly = { from: this.getView(), to, t0: performance.now(), dur }; }
+  /** after arriving, optionally circle the target once, slowly (a "spectate" turn) */
+  private spin: { left: number } | null = null;
+  flyTo(to: View, dur = 2600, orbit = false) {
+    this.fly = { from: this.getView(), to, t0: performance.now(), dur };
+    this.spin = orbit ? { left: Math.PI * 2 } : null;
+  }
+  stopOrbit() { this.spin = null; }
 
   frame = () => {
     const now = performance.now(), dt = Math.min(0.1, (now - this.last) / 1000);
@@ -192,7 +211,17 @@ export class Engine {
         polar: lerp(f.from.polar, f.to.polar), azimuth: f.from.azimuth + da * e,
       });
       if (t >= 1) this.fly = null;
-    } else this.controls.update();
+    } else {
+      if (this.spin) {
+        // one full turn in about 48 s, easing in and out
+        const step = (Math.PI * 2 / 48) * dt * Math.min(1, this.spin.left / 0.6, (Math.PI * 2 - this.spin.left + 0.15) / 0.6);
+        const v = this.getView();
+        this.setView({ ...v, azimuth: v.azimuth + step });
+        this.spin.left -= step;
+        if (this.spin.left <= 0.002) this.spin = null;
+      }
+      this.controls.update();
+    }
 
     // fog and shadows scale with how far out the camera is (ThreadAI's 2000..4600 m at an 1800 m view)
     const tgt = this.controls.target, dist = this.camera.position.distanceTo(tgt);
@@ -222,9 +251,22 @@ export class Engine {
       this.resize();
       this.slow = 0;
     }
-    if (this.composer) this.composer.render();
+    if (this.composer) {
+      const r = this.renderer, prev = r.getClearAlpha(), prevC = r.getClearColor(new THREE.Color());
+      r.setRenderTarget(this.underRT);
+      r.setClearColor(0x000000, 0);
+      r.clear();
+      if (this.xray > 0) r.render(this.underground, this.camera);
+      r.setRenderTarget(null);
+      r.setClearColor(prevC, prev);
+      this.frost!.uniforms.uAmount.value = this.xray;
+      this.composer.render();
+    }
     else {
       this.renderer.render(this.scene, this.camera);
+      this.renderer.autoClear = false;
+      this.renderer.render(this.underground, this.camera);
+      this.renderer.autoClear = true;
       this.renderer.autoClear = false;
       this.renderer.render(this.overlay, this.camera);
       this.renderer.autoClear = true;
@@ -250,3 +292,36 @@ function makeStars() {
   m.frustumCulled = false;
   return m;
 }
+
+/**
+ * Frosted ground: around anything in the underground layer the picture is blurred (as if the ground were
+ * frosted glass) and the blurred underground shows through it, a little darker at its edges.
+ */
+const FROST = {
+  uniforms: { tDiffuse: { value: null }, tUnder: { value: null as THREE.Texture | null }, uTexel: { value: new THREE.Vector2(1, 1) }, uAmount: { value: 1 } },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: `uniform sampler2D tDiffuse, tUnder; uniform vec2 uTexel; uniform float uAmount; varying vec2 vUv;
+    vec4 blurUnder(vec2 uv, float r) {
+      vec4 s = vec4(0.0); float w = 0.0;
+      for (int i = -3; i <= 3; i++) for (int j = -3; j <= 3; j++) {
+        float k = exp(-float(i * i + j * j) / 6.0);
+        s += texture2D(tUnder, uv + vec2(float(i), float(j)) * uTexel * r) * k; w += k;
+      }
+      return s / w;
+    }
+    void main() {
+      vec4 base = texture2D(tDiffuse, vUv);
+      vec4 near = blurUnder(vUv, 1.0);
+      vec4 halo = blurUnder(vUv, 4.0);
+      float frost = clamp(halo.a * 4.0, 0.0, 1.0) * uAmount;
+      // blur the city picture itself inside the frosted halo
+      vec2 px = uTexel / 3.0;
+      vec3 soft = vec3(0.0);
+      for (int i = -2; i <= 2; i++) for (int j = -2; j <= 2; j++) soft += texture2D(tDiffuse, vUv + vec2(float(i), float(j)) * px * 4.0).rgb;
+      soft /= 25.0;
+      vec3 col = mix(base.rgb, soft * 0.86 + vec3(0.04, 0.05, 0.06), frost * 0.85);
+      // the trains and tunnels themselves, glowing through
+      col = mix(col, near.rgb / max(near.a, 1e-3), clamp(near.a, 0.0, 1.0) * 0.7 * uAmount);
+      gl_FragColor = vec4(col, base.a);
+    }`,
+};
