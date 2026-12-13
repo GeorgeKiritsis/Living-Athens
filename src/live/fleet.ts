@@ -12,6 +12,7 @@ import { aircraftGeometry, busGeometry, trainGeometry, Batch } from './models.ts
 import { trainsAt, pointAt, type MetroData } from './metro-sim.ts';
 
 const EXT = 10240;
+const AIR_RANGE = 14000;
 const D2R = Math.PI / 180;
 
 interface Path { xz: Float32Array; cum: Float32Array }
@@ -160,6 +161,8 @@ export class Fleet {
         const k = Math.max(0, 1 - (now - t.errT) / 2000);
         p.addScaledVector(t.err, k * k);
         t.pos.copy(p);
+        // the model ends ~10 km out: draw planes over it and a little beyond, not ones landing 20 km away
+        if (Math.hypot(p.x, p.z) > AIR_RANGE) continue;
         const d = cam.distanceTo(p), scale = THREE.MathUtils.clamp(d / 2200, 1, 7);
         const climb = Number(e.props.vsFpm ?? 0) * 0.00508; // m/s
         const pitch = Math.atan2(climb, Math.max(30, e.speed ?? 60));
