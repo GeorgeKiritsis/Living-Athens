@@ -12,3 +12,4 @@ screenshots/
 .env.local
 .env.*.local
 worker/.dev.vars
+__pycache__/
