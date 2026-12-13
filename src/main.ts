@@ -15,6 +15,7 @@ import { Fleet } from './live/fleet.ts';
 import { WeatherFx } from './live/weather-fx.ts';
 import { Hazards } from './live/hazards.ts';
 import { App } from './ui/app.ts';
+import { shared } from './engine/uniforms.ts';
 
 const params = new URLSearchParams(location.search);
 const lowEnd = matchMedia('(max-width: 720px)').matches || (navigator.hardwareConcurrency ?? 8) <= 4;
@@ -82,9 +83,12 @@ async function boot() {
     hazards.tick(dt, engine.camera);
     ui.tick();
     document.body.classList.toggle('night', engine.sky.night > 0.5);
+    // vehicles keep their lights on after dark (the Acropolis floodlights live in its own shader)
+    const lamps = shared.uLamps.value;
+    fleet.setNightGlow(lamps);
   });
   requestAnimationFrame(engine.frame);
-  Object.assign(app, { ready: true, terrain, meta, registry, fleet, ui, fx, hazards, stats: { buildings: bld.count, buildingVerts: bld.verts, trees: trees.count } });
+  Object.assign(app, { ready: true, shared, terrain, meta, registry, fleet, ui, fx, hazards, stats: { buildings: bld.count, buildingVerts: bld.verts, trees: trees.count } });
   document.body.classList.add('ready');
   if (params.has('tour')) ui.tour.start();
 }

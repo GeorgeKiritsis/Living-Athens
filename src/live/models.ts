@@ -50,6 +50,8 @@ export class Batch {
 
   constructor(geo: THREE.BufferGeometry, max: number, opts: { transparent?: boolean; opacity?: number; emissive?: number } = {}) {
     const mat = new THREE.MeshLambertMaterial({ vertexColors: true, transparent: !!opts.transparent, opacity: opts.opacity ?? 1, emissive: opts.emissive ?? 0x000000, depthWrite: !opts.transparent });
+    // let the emissive glow take the instance colour (line colours stay recognisable at night)
+    mat.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance *= diffuseColor.rgb;'); };
     this.mesh = new THREE.InstancedMesh(geo, mat, max);
     this.mesh.count = 0;
     this.mesh.frustumCulled = false;

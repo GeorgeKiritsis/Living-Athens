@@ -49,6 +49,14 @@ export class Fleet {
 
   setMetro(d: MetroData) { this.metroData = d; }
 
+  /** Vehicles glow softly at night so they stay readable against the dark city. */
+  setNightGlow(k: number) {
+    for (const b of [this.air, this.bus, this.trolley, this.metro, this.tram]) {
+      const m = b.mesh.material as THREE.MeshLambertMaterial;
+      m.emissive.setScalar(0.55 * k);
+    }
+  }
+
   /** New observations for one source. */
   ingest(source: string, entities: Entity[], pollMs: number) {
     const wall = Date.now(), seen = new Set<string>();
