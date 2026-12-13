@@ -647,7 +647,20 @@ def bake_monuments(osm, terrain: Terrain):
     # The DEM rounds the rock into a hill; give the plateau its cliffs back: the hull of the monuments on top
     # becomes a pedestal, and those monuments sit on its level top.
     top_polys = [Polygon(list(zip(m["r"][0::2], m["r"][1::2]))) for m in monuments if m["g"] >= ROCK_TOP_MIN]
-    hull = unary_union(top_polys).convex_hull.buffer(14, join_style=1).simplify(3)
+    # the plateau's real edge is its fortification walls: a concave hull of the walls and the monuments on top
+    from shapely import MultiPoint, concave_hull
+    pts = [pt for poly in top_polys for pt in poly.exterior.coords]
+    wx0, wz1 = to_xz(ROCK[0], ROCK[1])
+    wx1, wz0 = to_xz(ROCK[2], ROCK[3])
+    for coords in osm["walls"]:
+        for lat, lon in coords:
+            x, z = to_xz(lat, lon)
+            if wx0 <= x <= wx1 and wz0 <= z <= wz1 and float(terrain.at(np.array([x]), np.array([z]))[0]) >= ROCK_TOP_MIN - 14:
+                pts.append((x, z))
+    hull = concave_hull(MultiPoint(pts), ratio=0.55).buffer(5, join_style=1)
+    hull = hull.buffer(8, join_style=1).buffer(-8, join_style=1).simplify(1.0)  # round off the hull's sharp notches
+    if hull.geom_type != "Polygon":
+        hull = max(getattr(hull, "geoms", [hull]), key=lambda g: g.area)
     rock_top = max(m["g"] for m in monuments) + 3
     hx, hz = np.array(hull.exterior.coords).T
     rock_base = float(terrain.at(hx, hz).min()) - 2
