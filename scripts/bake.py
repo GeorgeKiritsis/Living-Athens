@@ -116,9 +116,9 @@ def write_json(name: str, obj) -> int:
 
 
 # --- terrain ---------------------------------------------------------------
-def bake_terrain():
+def bake_terrain(osm):
     import rasterio
-    from rasterio.windows import from_bounds
+    from rasterio.windows import Window, from_bounds
     from scipy import ndimage
 
     n = int(2 * EXT / GRID) + 1
@@ -138,6 +138,7 @@ def bake_terrain():
             with rasterio.open(src_path) as src:
                 b = (max(LON0, tlon) - 0.01, max(LAT0, tlat) - 0.01, min(LON1, tlon + 1) + 0.01, min(LAT1, tlat + 1) + 0.01)
                 win = from_bounds(*b, transform=src.transform).round_offsets().round_lengths()
+                win = win.intersection(Window(0, 0, src.width, src.height))  # outside the tile reads would shift the grid
                 arr = src.read(1, window=win).astype(np.float32)
                 tr = src.window_transform(win)
             inside = (LAT >= tlat) & (LAT < tlat + 1) & (LON >= tlon) & (LON < tlon + 1)
@@ -145,15 +146,27 @@ def bake_terrain():
             row = (LAT[inside] - tr.f) / tr.e - 0.5
             H[inside] = ndimage.map_coordinates(arr, [row, col], order=1, mode="nearest")
     H = np.nan_to_num(H, nan=0.0)
-    # GLO-30 is a surface model: open it with a ~140 m footprint to strip buildings and trees, then smooth.
-    dtm = ndimage.grey_opening(H, size=(7, 7))
-    dtm = ndimage.gaussian_filter(dtm, 1.2)
-    # keep the real rock outcrops (Acropolis, Lycabettus summits) a little sharper than the city floor
-    rough = ndimage.gaussian_filter(H, 0.8)
-    steep = ndimage.gaussian_filter((ndimage.sobel(dtm, 0) ** 2 + ndimage.sobel(dtm, 1) ** 2) ** 0.5, 2)
-    w = np.clip((steep - 20) / 60, 0, 1)
-    dtm = dtm * (1 - w) + np.minimum(rough, dtm + 15) * w
+    # GLO-30 is a surface model. In built-up areas open it with a ~140 m footprint to strip buildings;
+    # on hills, parks and rock (Acropolis, Lycabettus, Filopappou) keep the real relief, minus a little for the trees.
+    opened = ndimage.gaussian_filter(ndimage.grey_opening(H, size=(7, 7)), 1.2)
+    natural = natural_mask(osm, n)
+    natural = ndimage.gaussian_filter(natural, 1.5)
+    relief = np.maximum(ndimage.gaussian_filter(H, 0.7) - 4.0, opened)
+    dtm = opened * (1 - natural) + relief * natural
     return xs, zs, dtm.astype(np.float32)
+
+
+def natural_mask(osm, n):
+    from PIL import Image, ImageDraw
+
+    img = Image.new("L", (n, n), 0)
+    dr = ImageDraw.Draw(img)
+    for cls, rings, _ in osm["areas"]:
+        if cls in ("park", "wood", "scrub", "rock", "grass", "bare"):
+            for ring in rings:
+                if len(ring) >= 3:
+                    dr.polygon([((x + EXT) / GRID, (z + EXT) / GRID) for x, z in (to_xz(*p) for p in ring)], fill=255)
+    return np.asarray(img, np.float32) / 255
 
 
 class Terrain:
@@ -754,10 +767,6 @@ def main():
     stats: dict = {}
     sizes = 0
 
-    xs, zs, h = bake_terrain()
-    terrain = Terrain(xs, zs, h)
-    log(f"terrain {h.shape}, {h.min():.0f}..{h.max():.0f} m")
-
     pbf = Path(args.pbf) if args.pbf else fetch(PBF_URL, "greece-latest.osm.pbf")
     import pickle
 
@@ -768,6 +777,10 @@ def main():
         osm = read_osm(pbf)
         pk.write_bytes(pickle.dumps(osm, protocol=5))
     log("osm: " + ", ".join(f"{k} {len(v)}" for k, v in osm.items()))
+
+    xs, zs, h = bake_terrain(osm)
+    terrain = Terrain(xs, zs, h)
+    log(f"terrain {h.shape}, {h.min():.0f}..{h.max():.0f} m")
 
     s, sea = bake_ground(osm, stats)
     sizes += s
