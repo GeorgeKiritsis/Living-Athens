@@ -1,8 +1,28 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { toX, toZ } from './geo.ts';
+import { shared } from './uniforms.ts';
 
 const MARBLE = 0xf2ead8;
+
+/** Marble that is floodlit from below after dark, as the real monuments are. */
+function marble(color = MARBLE) {
+  const mat = new THREE.MeshLambertMaterial({ color });
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uLamps = shared.uLamps;
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWN2; varying float vH;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvWN2 = normalize(mat3(modelMatrix) * objectNormal); vH = transformed.y;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWN2; varying float vH; uniform float uLamps;')
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        // lamps sit low on the south and west slopes: side faces catch it, brightest near the base
+        float face = max(dot(vWN2, normalize(vec3(-0.35, -0.15, 0.9))), 0.0) * 0.8 + max(dot(vWN2, normalize(vec3(-0.9, -0.1, 0.2))), 0.0) * 0.5 + 0.12;
+        float fall = mix(1.0, 0.55, clamp(vH / 18.0, 0.0, 1.0));
+        totalEmissiveRadiance += vec3(1.0, 0.72, 0.42) * diffuseColor.rgb * face * fall * uLamps * 0.9;`);
+  };
+  return mat;
+}
 
 /** A Doric/Ionic temple: stepped base, a peristyle of columns, entablature and pediments. */
 function temple(o: { len: number; wid: number; colsX: number; colsZ: number; colH: number; colR: number; roof?: boolean; cella?: boolean; steps?: number }) {
@@ -36,7 +56,7 @@ function temple(o: { len: number; wid: number; colsX: number; colsZ: number; col
 export function buildAcropolis(heightAt: (x: number, z: number) => number) {
   const group = new THREE.Group();
   group.name = 'acropolis';
-  const mat = new THREE.MeshLambertMaterial({ color: MARBLE });
+  const mat = marble();
   const place = (geo: THREE.BufferGeometry, lat: number, lon: number, bearing: number, name: string) => {
     const x = toX(lon), z = toZ(lat);
     // sit on the highest ground under the footprint so nothing floats or sinks into the rock
@@ -77,7 +97,7 @@ export function buildOlympieion(heightAt: (x: number, z: number) => number) {
   base.deleteAttribute('uv');
   parts.push(base);
   const g = mergeGeometries(parts)!;
-  const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: 0xe9dfca }));
+  const m = new THREE.Mesh(g, marble(0xe9dfca));
   const x = toX(23.7333), z = toZ(37.9692);
   m.position.set(x, heightAt(x, z) - 0.3, z);
   m.rotation.y = -(77 - 90) * Math.PI / 180;
