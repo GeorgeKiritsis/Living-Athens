@@ -102,7 +102,9 @@ function wallFor(l: Lot) {
 }
 
 function roofFor(l: Lot, cx: number, cz: number) {
-  if (l.rcol) return tagged(l.rcol, ROOFS_NEAR[0]);
+  if (l.rcol) return tagged(l.rcol, ROOFS_FAR[1]);
+  // a coloured building with no roof colour: its flat top reads as the same stone, a shade darker
+  if (l.wcol) return tagged(l.wcol, WALL).multiplyScalar(0.9);
   if (l.h < 4) return YARD;
   if (l.kind === 2) return CHURCH;
   const warm = 1 - THREE.MathUtils.smoothstep(Math.hypot(cx - PARTHENON.x, cz - PARTHENON.z), 450, 1300);
@@ -175,7 +177,11 @@ function windowsGeometry(lots: Lot[], dens: number) {
   lots.forEach((l) => {
     if (l.h < 6) return;
     const k = l.seed, n = l.ring.length / 2;
-    const lit = Math.min(12, Math.round((l.h / 3.3) * (0.7 + hash(k * 3.1) * 1.1) * dens));
+    // building parts are pieces of one landmark (columns, wings, cornices): only the big ones get a few windows
+    let area = 0;
+    for (let i = 0; i < n; i++) { const j = (i + 1) % n; area += l.ring[i * 2] * l.ring[j * 2 + 1] - l.ring[j * 2] * l.ring[i * 2 + 1]; }
+    if (l.kind === 1 && Math.abs(area) / 2 < 150) return;
+    const lit = Math.min(12, Math.round((l.h / 3.3) * (0.7 + hash(k * 3.1) * 1.1) * dens * (l.kind === 1 ? 0.35 : 1)));
     for (let w = 0; w < lit; w++) {
       const e = Math.floor(hash(k * 7 + w) * n), j = (e + 1) % n;
       const t = 0.15 + hash(k * 11 + w) * 0.7;
