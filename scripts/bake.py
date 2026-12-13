@@ -58,7 +58,7 @@ TILE = 350  # metres per LOD tile
 # Buildings replaced by hand-made models in the client (src/engine/landmarks.ts); their footprints are exported
 HANDMADE = {"Tzistarakis Mosque": "mosque", "Παναγία Παντάνασσα": "pantanassa", "Lycabetos Theatre": "theatre"}
 # OSM colours that read wrong once softened: the Parliament's ochre is really a pale cream-yellow
-COLOUR_FIX = {0xEBBB8A: 0xE4CF8E}
+COLOUR_FIX = {0xEBBB8A: 0xD9C48C}
 LYCABETTUS = (37.98193, 23.74339)  # summit chapel of St George
 
 # --- geo -------------------------------------------------------------------
@@ -704,12 +704,14 @@ def bake_monuments(osm, terrain: Terrain):
 
 
 # --- ground map ------------------------------------------------------------
+# Living DC's palette: warm stone ground, yellow-green parks, teal water, dark asphalt
 COL = {
-    "land": (204, 215, 227), "res": (204, 215, 227), "com": (200, 211, 224), "ind": (196, 205, 216), "campus": (207, 217, 228),
-    "park": (157, 184, 138), "grass": (166, 191, 146), "pitch": (146, 178, 126), "wood": (134, 168, 108), "scrub": (163, 184, 140),
-    "cemetery": (160, 186, 144), "rock": (205, 187, 152), "bare": (210, 214, 214), "paved": (210, 219, 229), "plaza": (232, 230, 222),
-    "water": (127, 169, 201), "pool": (140, 190, 215), "sea": (120, 163, 196),
-    "road": (204, 215, 227), "road_major": (214, 223, 233), "casing": (204, 215, 227), "foot": (222, 226, 230), "rail": (190, 199, 210), "steps": (238, 234, 224), "stepline": (196, 190, 178), "wall": (176, 172, 164),
+    "land": (212, 205, 189), "res": (212, 205, 189), "com": (208, 201, 185), "ind": (198, 192, 178), "campus": (214, 208, 190),
+    "park": (178, 196, 112), "grass": (185, 196, 129), "pitch": (160, 187, 100), "wood": (129, 157, 76), "scrub": (167, 178, 112),
+    "cemetery": (170, 186, 120), "rock": (206, 196, 172), "bare": (210, 202, 184), "paved": (192, 185, 170), "plaza": (222, 215, 198),
+    "water": (43, 127, 120), "pool": (57, 140, 132), "sea": (43, 127, 120),
+    "road": (120, 121, 117), "road_major": (98, 100, 98), "casing": (176, 169, 154), "foot": (214, 207, 190), "rail": (110, 104, 96),
+    "steps": (226, 219, 202), "stepline": (170, 162, 146), "wall": (150, 142, 126),
 }
 AREA_ORDER = ["res", "com", "ind", "campus", "bare", "paved", "cemetery", "scrub", "grass", "wood", "park", "pitch", "rock", "plaza", "water", "pool"]
 
@@ -805,7 +807,7 @@ def bake_ground(osm, stats, terrain=None):
             rough = 0.5 + 0.5 * np.sin(GX * 0.09 + np.cos(GZ * 0.07) * 2) * np.cos(GZ * 0.11 - GX * 0.03)
             k = np.clip((hgt - 236 + rough * 14) / 14, 0, 1) * np.clip((190 - np.hypot(GX - lx, GZ - lz)) / 60, 0, 1)
             rock = Image.fromarray((k * 255).astype(np.uint8)).resize((round(600 * s), round(600 * s)), Image.BILINEAR)
-            img.paste(Image.new("RGB", rock.size, (222, 214, 196)), (round((lx - 300 + half) * s), round((lz - 300 + half) * s)), rock)
+            img.paste(Image.new("RGB", rock.size, (214, 206, 186)), (round((lx - 300 + half) * s), round((lz - 300 + half) * s)), rock)
         if minor:
             # squares and their furniture of the ground: footpaths, marble steps, low walls, fountain basins
             for coords in osm["footways"]:
