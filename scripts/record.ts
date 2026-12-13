@@ -37,6 +37,7 @@ const dur = await page.evaluate(async (planeId) => {
   e.stopOrbit();
   // hand the camera over: controls off, we drive it
   e.controls.enabled = false;
+  e.unbounded = true;
   const V = (x: number, y: number, z: number, dist: number, polar: number, az: number) => ({ target: [x, y, z], dist, polar, azimuth: az });
   const find = (kind: string, near: [number, number]) => {
     let best: any = null, bd = Infinity;

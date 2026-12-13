@@ -36,6 +36,7 @@ async function boot() {
   const terrain = await Terrain.load(engine.renderer, meta);
   engine.scene.add(terrain.group);
   const heightAt = (x: number, z: number) => terrain.heightAt(x, z);
+  engine.groundAt = heightAt;
   // preset views look at the (exaggerated) ground, not a fixed height
   for (const v of Object.values(VIEWS)) v.target[1] = heightAt(v.target[0], v.target[2]) + 25;
   const [bld, trees, acro, props, marks, pois] = await Promise.all([loadBuildings(), loadTrees(), buildAcropolis(heightAt), loadProps(), loadLandmarks(heightAt), loadPois()]);

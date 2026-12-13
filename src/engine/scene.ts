@@ -72,7 +72,7 @@ export class Engine {
 
     this.camera = new THREE.PerspectiveCamera(30, 1, 10, 60000);
     this.controls = new OrbitControls(this.camera, canvas);
-    Object.assign(this.controls, { enableDamping: true, dampingFactor: 0.07, rotateSpeed: 0.5, screenSpacePanning: false, minDistance: 80, maxDistance: 16000, maxPolarAngle: Math.PI / 2 - 0.1, zoomToCursor: true });
+    Object.assign(this.controls, { enableDamping: true, dampingFactor: 0.07, rotateSpeed: 0.5, screenSpacePanning: false, minDistance: 80, maxDistance: 6500, maxPolarAngle: Math.PI / 2 - 0.1, zoomToCursor: true });
     this.controls.addEventListener('start', () => { this.fly = null; this.spin = null; this.onUserMove?.(); });
 
     // sky: a vertical gradient, blue overhead to a pale horizon, deepening to navy at night
@@ -179,6 +179,25 @@ export class Engine {
   /** keep the fog at least this far out (long shots, e.g. following a plane towards the city) */
   fogMin = 0;
   onUserMove?: () => void;
+  /** ground height, set once the terrain loads; the camera never goes below it */
+  groundAt: (x: number, z: number) => number = () => 0;
+  /** the camera's look-at point stays over the map, the camera itself within a ring around it */
+  bounds = { target: 5200, camera: 9500 };
+  /** scripted shots (video) may leave the bounds */
+  unbounded = false;
+
+  private clampCamera() {
+    const c = this.controls, tg = c.target, cam = this.camera.position, b = this.bounds;
+    const before = tg.clone();
+    tg.x = THREE.MathUtils.clamp(tg.x, -b.target, b.target);
+    tg.z = THREE.MathUtils.clamp(tg.z, -b.target, b.target);
+    cam.add(tg.clone().sub(before));
+    const r = Math.hypot(cam.x, cam.z);
+    if (r > b.camera) { const k = b.camera / r; const dx = cam.x * k - cam.x, dz = cam.z * k - cam.z; cam.x += dx; cam.z += dz; }
+    const floor = this.groundAt(cam.x, cam.z) + 25;
+    if (cam.y < floor) cam.y = floor;
+    tg.y = Math.max(tg.y, this.groundAt(tg.x, tg.z) - 5);
+  }
 
   getView(): View {
     const c = this.controls, off = this.camera.position.clone().sub(c.target), sph = new THREE.Spherical().setFromVector3(off);
@@ -251,6 +270,7 @@ export class Engine {
         if (this.spin.left <= 0.002) this.spin = null;
       }
       this.controls.update();
+      if (!this.unbounded) this.clampCamera();
     }
 
     // fog and shadows scale with how far out the camera is (ThreadAI's 2000..4600 m at an 1800 m view)
