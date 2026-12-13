@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { fetchPack } from './pack.ts';
 import { RELIEF } from './terrain.ts';
 import { toX, toZ } from './geo.ts';
+import { Roof, frameOf, roofHeight, roofMesh } from './roofs.ts';
 
 /*
  * Buildings, styled and tiled the way ThreadAI's landing city does it: white walls, roofs carrying the colour
@@ -20,13 +21,15 @@ const PARTHENON = { x: toX(23.72661), z: toZ(37.97153) };
 
 const hash = (i: number) => { const x = Math.sin(i * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
 
-interface Lot { ring: Float32Array; base: number; h: number; kind: number; seed: number }
+interface Lot { ring: Float32Array; base: number; h: number; kind: number; seed: number; mh: number; roof: number; roofh: number; ridge: number; wcol: number; rcol: number }
 
 export async function loadBuildings() {
   const { arrays, meta } = await fetchPack('buildings.bin.gz');
   const cnt = arrays.cnt as Uint16Array, hh = arrays.h as Uint16Array, base = arrays.base as Int16Array;
   const kind = arrays.kind as Uint8Array, seed = arrays.seed as Uint8Array, d = arrays.xz as Int16Array;
   const tileArr = arrays.tile as Uint16Array, lod = arrays.lod as Uint8Array;
+  const minh = arrays.minh as Uint16Array, roof = arrays.roof as Uint8Array, roofh = arrays.roofh as Uint16Array;
+  const ridge = arrays.ridge as Uint8Array, wcol = arrays.wcol as Uint16Array, rcol = arrays.rcol as Uint16Array;
   const q = meta.q as number;
 
   // decode delta-coded rings into per-tile lists for each level of detail
@@ -42,7 +45,10 @@ export async function loadBuildings() {
     }
     const t = tiles.get(tileArr[b]) ?? { hi: [], lo: [] };
     tiles.set(tileArr[b], t);
-    const lot: Lot = { ring, base: (base[b] / 10) * RELIEF, h: hh[b] / 10, kind: kind[b], seed: seed[b] + b * 256 };
+    const lot: Lot = {
+      ring, base: (base[b] / 10) * RELIEF, h: hh[b] / 10, kind: kind[b], seed: seed[b] + b * 256,
+      mh: minh[b] / 10, roof: roof[b], roofh: roofh[b] / 10, ridge: (ridge[b] / 255) * Math.PI, wcol: wcol[b], rcol: rcol[b],
+    };
     if (lod[b] !== 1) t.hi.push(lot);
     if (lod[b] !== 0) t.lo.push(lot);
   }
@@ -84,7 +90,19 @@ export async function loadBuildings() {
   };
 }
 
+/** An OSM colour (RGB565, 0 = untagged), softened 35% toward the palette so landmarks stay in style. */
+function tagged(c565: number, toward: THREE.Color) {
+  const c = new THREE.Color(((c565 >> 11) & 31) / 31, ((c565 >> 5) & 63) / 63, (c565 & 31) / 31);
+  c.convertSRGBToLinear();
+  return c.lerp(toward, 0.35);
+}
+
+function wallFor(l: Lot) {
+  return l.wcol ? tagged(l.wcol, WALL) : WALL;
+}
+
 function roofFor(l: Lot, cx: number, cz: number) {
+  if (l.rcol) return tagged(l.rcol, ROOFS_NEAR[0]);
   if (l.h < 4) return YARD;
   if (l.kind === 2) return CHURCH;
   const warm = 1 - THREE.MathUtils.smoothstep(Math.hypot(cx - PARTHENON.x, cz - PARTHENON.z), 450, 1300);
@@ -92,50 +110,60 @@ function roofFor(l: Lot, cx: number, cz: number) {
   return pal[Math.floor(hash(l.seed + 7) * pal.length)];
 }
 
-/** All lots of a tile in one pass: walls as quads, roofs triangulated, colours per vertex (ThreadAI's plotsGeometry). */
+/**
+ * All lots of a tile in one pass: walls as quads, roofs triangulated, colours per vertex (after ThreadAI's
+ * plotsGeometry). Building parts start at their min_height and carry their OSM roof shape.
+ */
 function plotsGeometry(lots: Lot[]) {
-  const rings = lots.map((l) => {
+  const pos: number[] = [], nor: number[] = [], col: number[] = [];
+  let c: THREE.Color = WALL;
+  const put = (x: number, y: number, z: number, nx: number, ny: number, nz: number) => {
+    pos.push(x, y, z); nor.push(nx, ny, nz); col.push(c.r, c.g, c.b);
+  };
+  for (const l of lots) {
     const pts: THREE.Vector2[] = [];
     for (let i = 0; i < l.ring.length; i += 2) pts.push(new THREE.Vector2(l.ring[i], -l.ring[i + 1])); // (x, north)
+    if (pts.length < 3) continue;
     if (THREE.ShapeUtils.isClockWise(pts)) pts.reverse();
-    const caps = pts.length >= 3 ? THREE.ShapeUtils.triangulateShape(pts, []) : [];
-    return { pts, caps };
-  });
-  let tris = 0;
-  for (const r of rings) if (r.caps.length) tris += r.pts.length * 2 + r.caps.length;
-  const pos = new Float32Array(tris * 9), nor = new Float32Array(tris * 9), col = new Float32Array(tris * 9);
-  let o = 0;
-  const put = (x: number, y: number, z: number, nx: number, ny: number, nz: number, c: THREE.Color) => {
-    pos[o] = x; pos[o + 1] = y; pos[o + 2] = z;
-    nor[o] = nx; nor[o + 1] = ny; nor[o + 2] = nz;
-    col[o] = c.r; col[o + 1] = c.g; col[o + 2] = c.b;
-    o += 3;
-  };
-  lots.forEach((l, k) => {
-    const { pts, caps } = rings[k];
-    if (!caps.length) return;
-    const y0 = l.base - 3, y1 = l.base + l.h;
-    let cx = 0, cy = 0;
-    for (const p of pts) { cx += p.x; cy += p.y; }
-    const roof = roofFor(l, cx / pts.length, -cy / pts.length);
+    const caps = THREE.ShapeUtils.triangulateShape(pts, []);
+    if (!caps.length) continue;
+    const y0 = l.mh > 0.3 ? l.base + l.mh : l.base - 3, yTop = l.base + l.h;
+    const shaped = l.roof !== Roof.Flat && l.roofh > 0.2;
+    const y1 = shaped ? yTop - l.roofh : yTop;
+    const f = shaped ? frameOf(l.ring, l.ridge) : null;
+    // walls: tops follow the roof field so gable ends close; long edges are split so the field can bend them
+    c = wallFor(l);
     for (let i = 0; i < pts.length; i++) {
       const p = pts[i], q = pts[(i + 1) % pts.length];
       const dx = q.x - p.x, dy = q.y - p.y, len = Math.hypot(dx, dy) || 1, nx = dy / len, nz = dx / len;
-      // world: X = x, Z = -y; counter-clockwise rings give outward-facing quads
-      put(p.x, y0, -p.y, nx, 0, nz, WALL); put(q.x, y0, -q.y, nx, 0, nz, WALL); put(q.x, y1, -q.y, nx, 0, nz, WALL);
-      put(p.x, y0, -p.y, nx, 0, nz, WALL); put(q.x, y1, -q.y, nx, 0, nz, WALL); put(p.x, y1, -p.y, nx, 0, nz, WALL);
+      const steps = f && (l.roof === Roof.Gabled || l.roof === Roof.Skillion || l.roof === Roof.Round) ? Math.max(1, Math.ceil(len / 1.5)) : 1;
+      for (let s = 0; s < steps; s++) {
+        const ax = p.x + (dx * s) / steps, ay = p.y + (dy * s) / steps, bx = p.x + (dx * (s + 1)) / steps, by = p.y + (dy * (s + 1)) / steps;
+        const ta = y1 + (f ? roofHeight(l.roof, f, l.roofh, ax, -ay) : 0), tb = y1 + (f ? roofHeight(l.roof, f, l.roofh, bx, -by) : 0);
+        // world: X = x, Z = -y; counter-clockwise rings give outward-facing quads
+        put(ax, y0, -ay, nx, 0, nz); put(bx, y0, -by, nx, 0, nz); put(bx, tb, -by, nx, 0, nz);
+        put(ax, y0, -ay, nx, 0, nz); put(bx, tb, -by, nx, 0, nz); put(ax, ta, -ay, nx, 0, nz);
+      }
     }
-    for (const [a, c, dd] of caps) {
-      // a counter-clockwise triangle in (x, y) faces +Y once mapped to (x, -y)
-      const ccw = (pts[c].x - pts[a].x) * (pts[dd].y - pts[a].y) - (pts[c].y - pts[a].y) * (pts[dd].x - pts[a].x) > 0;
-      const [m, n] = ccw ? [c, dd] : [dd, c];
-      put(pts[a].x, y1, -pts[a].y, 0, 1, 0, roof); put(pts[m].x, y1, -pts[m].y, 0, 1, 0, roof); put(pts[n].x, y1, -pts[n].y, 0, 1, 0, roof);
+    let cx = 0, cy = 0;
+    for (const p of pts) { cx += p.x; cy += p.y; }
+    c = roofFor(l, cx / pts.length, -cy / pts.length);
+    if (f) roofMesh(pts, caps, l.roof, f, l.roofh, y1, put);
+    else {
+      for (const [a, b2, dd] of caps) {
+        // a counter-clockwise triangle in (x, y) faces +Y once mapped to (x, -y)
+        const ccw = (pts[b2].x - pts[a].x) * (pts[dd].y - pts[a].y) - (pts[b2].y - pts[a].y) * (pts[dd].x - pts[a].x) > 0;
+        const [m, n] = ccw ? [b2, dd] : [dd, b2];
+        put(pts[a].x, y1, -pts[a].y, 0, 1, 0); put(pts[m].x, y1, -pts[m].y, 0, 1, 0); put(pts[n].x, y1, -pts[n].y, 0, 1, 0);
+      }
+      // parts lifted off the ground (porticoes, upper storeys) also need an underside
+      if (l.mh > 0.3) for (const [a, b2, dd] of caps) { put(pts[a].x, y0, -pts[a].y, 0, -1, 0); put(pts[dd].x, y0, -pts[dd].y, 0, -1, 0); put(pts[b2].x, y0, -pts[b2].y, 0, -1, 0); }
     }
-  });
+  }
   const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
-  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   g.computeBoundingSphere();
   return g;
 }
