@@ -31,14 +31,16 @@ async function boot() {
   const terrain = await Terrain.load(engine.renderer, meta);
   engine.scene.add(terrain.group);
   const heightAt = (x: number, z: number) => terrain.heightAt(x, z);
-  const [bld, trees] = await Promise.all([loadBuildings(heightAt), loadTrees()]);
-  const acropolis = buildAcropolis(heightAt), olympieion = buildOlympieion(heightAt);
+  // preset views look at the (exaggerated) ground, not a fixed height
+  for (const v of Object.values(VIEWS)) v.target[1] = heightAt(v.target[0], v.target[2]) + 25;
+  const [bld, trees, acro] = await Promise.all([loadBuildings(), loadTrees(), buildAcropolis()]);
+  const acropolis = acro.group, olympieion = buildOlympieion(heightAt);
   engine.scene.add(bld.group, trees.group, acropolis, olympieion);
 
   // live data
   const ctx: AdapterContext = { proxy: import.meta.env.VITE_PROXY_URL || undefined, get: getWithTimeout, data: fetchBytes };
   const registry = new Registry(ctx);
-  const fleet = new Fleet(ctx, heightAt, () => engine.now());
+  const fleet = new Fleet(ctx, heightAt, () => engine.now(), engine.overlay);
   const fx = new WeatherFx();
   fx.group.name = 'weather-fx';
   fx.group.userData.fx = fx;
@@ -79,10 +81,13 @@ async function boot() {
   setInterval(() => engine.updateSky(), 20000);
   engine.onTick((dt) => {
     fleet.tick(engine.camera);
-    fx.tick(dt, engine.controls.target, engine.sky.sunCol);
+    fx.tick(dt, engine.controls.target, engine.sun.color);
     hazards.tick(dt, engine.camera);
     ui.tick();
-    document.body.classList.toggle('night', engine.sky.night > 0.5);
+    document.body.classList.toggle('night', engine.night > 0.5);
+    bld.setNight(shared.uLamps.value, engine.camera.position.distanceTo(engine.controls.target));
+    acro.setNight(shared.uLamps.value);
+    fx.night = engine.night;
     // vehicles keep their lights on after dark (the Acropolis floodlights live in its own shader)
     const lamps = shared.uLamps.value;
     fleet.setNightGlow(lamps);

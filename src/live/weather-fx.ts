@@ -18,18 +18,22 @@ export class WeatherFx {
   private dropPos: Float32Array;
   private NDROPS = 9000;
   enabled = true;
+  night = 0;
 
   constructor() {
+    // ThreadAI's low-poly clouds: a row of flattened, flat-shaded puffs
     const puffs: THREE.BufferGeometry[] = [];
-    for (let i = 0; i < 6; i++) {
+    const h = (i: number) => { const x = Math.sin(i * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+    const n = 6;
+    for (let k = 0; k < n; k++) {
+      const r = 0.34 + h(k * 13) * 0.4;
       const g = new THREE.IcosahedronGeometry(1, 1);
-      const a = (i / 6) * Math.PI * 2;
-      g.scale(1 + (i % 3) * 0.25, 0.55 + (i % 2) * 0.15, 1).translate(Math.cos(a) * 1.3, (i % 2) * 0.3, Math.sin(a) * 0.8);
+      g.scale(r, r * 0.62, r).translate((k - n / 2) * 0.42 + h(k * 3) * 0.3, h(k * 7) * 0.22, (h(k * 5) - 0.5) * 0.7);
       g.deleteAttribute('uv');
       puffs.push(g);
     }
     const cg = mergeGeometries(puffs)!;
-    const cm = new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.82, depthWrite: false, emissive: 0x30353a });
+    const cm = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 1, flatShading: true, transparent: true, opacity: 0.94 });
     this.clouds = new THREE.InstancedMesh(cg, cm, 260);
     this.clouds.count = 0;
     this.clouds.frustumCulled = false;
@@ -104,17 +108,16 @@ export class WeatherFx {
       if (c >= want) break;
       const x = wrap(cs.x + this.windX * tt * 1.0), z = wrap(cs.z + this.windZ * tt * 1.0);
       v.set(x, cs.y, z);
-      sc.set(cs.s * (1.2 + cs.k), cs.s * (0.6 + this.rain * 0.4), cs.s);
+      sc.set(cs.s * (1.2 + cs.k), cs.s * (1 + this.rain * 0.4), cs.s);
       q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), cs.k * 6.28);
       m.compose(v, q, sc);
       this.clouds.setMatrixAt(c++, m);
     }
     this.clouds.count = c;
     this.clouds.instanceMatrix.needsUpdate = true;
-    const mat = this.clouds.material as THREE.MeshLambertMaterial;
-    const dark = 1 - this.rain * 0.45;
-    mat.color.setRGB(dark, dark, dark * 1.02);
-    mat.emissive.copy(sunCol).multiplyScalar(0.04);
+    const mat = this.clouds.material as THREE.MeshStandardMaterial;
+    // white by day, slate at night, greyer under rain
+    mat.color.set('#ffffff').lerp(new THREE.Color('#8a949e'), this.rain * 0.6).lerp(new THREE.Color('#2c3a55'), this.night);
 
     // rain: streaks in a box around what the camera looks at, only where the radar has echoes
     const rainy = this.rain > 0.02;
