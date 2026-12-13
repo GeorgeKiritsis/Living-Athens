@@ -22,7 +22,7 @@
 
 </div>
 
-![Living Athens: η Ακρόπολη και το κέντρο](docs/screenshots/la-01-acropolis.png)
+![Living Athens: η Ακρόπολη και το κέντρο](docs/screenshots/la-01-acropolis.jpg)
 
 > Ανεξάρτητο προσωπικό project. Δεν συνδέεται με ΟΑΣΑ, ΣΤΑΣΥ, ΕΜΥ, NASA ή κανέναν πάροχο δεδομένων. Εμπνευσμένο από το [Living Boston](https://github.com/RealMithrandir/living-boston) του Philip Anderson και το [Living DC](https://living-dc.fly.dev).
 
@@ -45,9 +45,9 @@
 
 | | |
 |---|---|
-| ![Η πόλη από ψηλά](docs/screenshots/la-02-overview.png) | ![Βουλή και Σύνταγμα](docs/screenshots/la-03-parliament.png) |
+| ![Η πόλη από ψηλά](docs/screenshots/la-02-overview.jpg) | ![Βουλή και Σύνταγμα](docs/screenshots/la-03-parliament.jpg) |
 | **~160.000 κτήρια από το OpenStreetMap:** τα 30.000 του κέντρου σε πλήρη λεπτομέρεια, τα υπόλοιπα ως οικοδομικά τετράγωνα (LOD). Πρόσοψη με ορόφους, παράθυρα και βιτρίνες. | **5.400 τμήματα κτηρίων (Simple 3D Buildings):** η Βουλή με τις αυλές, το περιστύλιο και το χρώμα της. Δίρριχτες, τετράρριχτες, θολωτές και κυλινδρικές στέγες. |
-| ![Η Ακρόπολη τη νύχτα](docs/screenshots/la-04-night.png) | ![Λυκαβηττός](docs/screenshots/la-05-lycabettus.png) |
+| ![Η Ακρόπολη τη νύχτα](docs/screenshots/la-04-night.jpg) | ![Λυκαβηττός](docs/screenshots/la-05-lycabettus.jpg) |
 | **Νύχτα:** φωτισμένα παράθυρα, φανοστάτες, η Ακρόπολη με προβολείς από κάτω και η ελληνική σημαία στο Belvedere. | **Λυκαβηττός:** πεύκα στις πλαγιές, γυμνός ασβεστόλιθος στην κορυφή, το εκκλησάκι του Αγίου Γεωργίου και το θέατρο. |
 
 **Τι υπάρχει στον χάρτη:**
@@ -91,11 +91,11 @@
 
 | Επίπεδα | Ρυθμίσεις |
 |---|---|
-| ![Επίπεδα](docs/screenshots/la-06-layers.png) | ![Ρυθμίσεις](docs/screenshots/la-07-settings.png) |
+| ![Επίπεδα](docs/screenshots/la-06-layers.jpg) | ![Ρυθμίσεις](docs/screenshots/la-07-settings.jpg) |
 
 ### Στο κινητό
 
-<img src="docs/screenshots/la-08-mobile.png" width="300" alt="Living Athens στο κινητό" />
+<img src="docs/screenshots/la-08-mobile.jpg" width="300" alt="Living Athens στο κινητό" />
 
 ---
 
