@@ -3,13 +3,13 @@
   "version": "1.0.0",
   "scripts": {
     "dev": "vite",
-    "build": "tsc && vite build",
+    "build": "tsc && tsc -p worker && vite build",
     "preview": "vite preview --port 4173",
     "bake": "uv run scripts/bake.py",
     "probe": "tsx scripts/probe.ts",
     "test": "playwright test",
-    "worker:dev": "wrangler dev --config worker/wrangler.toml",
-    "worker:deploy": "wrangler deploy --config worker/wrangler.toml"
+    "worker:dev": "npx -y -p node@24 node node_modules/wrangler/bin/wrangler.js dev --config worker/wrangler.toml",
+    "worker:deploy": "npx -y -p node@24 node node_modules/wrangler/bin/wrangler.js deploy --config worker/wrangler.toml"
   },
   "license": "MIT",
   "description": "A live 3D miniature of central Athens driven by open data",
@@ -17,12 +17,14 @@
     "three": "^0.187.0"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261210.1",
     "@playwright/test": "^1.66.0",
     "@types/node": "^26.6.12",
     "@types/three": "^0.187.0",
     "tsx": "^4.23.16",
     "typescript": "^7.0.2",
-    "vite": "^8.4.2"
+    "vite": "^8.4.2",
+    "wrangler": "^4.173.1"
   },
   "private": true,
   "type": "module"

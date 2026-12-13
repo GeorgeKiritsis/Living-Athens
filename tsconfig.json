@@ -10,5 +10,5 @@
     "allowImportingTsExtensions": true,
     "types": ["vite/client", "node"]
   },
-  "include": ["src", "scripts", "tests", "worker"]
+  "include": ["src", "scripts", "tests"]
 }
