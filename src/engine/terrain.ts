@@ -54,7 +54,9 @@ export class Terrain {
     const pos = new Float32Array(m * m * 3), uv = new Float32Array(m * m * 2);
     for (let j = 0; j < m; j++) for (let i = 0; i < m; i++) {
       const x = -half + (i * 2 * half) / cells, z = -half + (j * 2 * half) / cells, k = j * m + i;
-      pos[k * 3] = x; pos[k * 3 + 1] = this.heightAt(x, z) + lift; pos[k * 3 + 2] = z;
+      // the coarse map sinks out of sight under the detailed centre, so its 40 m facets never poke through
+      const under = lift === 0 && this.fine && Math.max(Math.abs(x), Math.abs(z)) < this.fine.ext - 60 ? 6 : 0;
+      pos[k * 3] = x; pos[k * 3 + 1] = this.heightAt(x, z) + lift - under; pos[k * 3 + 2] = z;
       uv[k * 2] = i / cells; uv[k * 2 + 1] = 1 - j / cells;
     }
     const idx = new Uint32Array(cells * cells * 6);
@@ -68,7 +70,7 @@ export class Terrain {
     g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     g.setIndex(new THREE.BufferAttribute(idx, 1));
     g.computeVertexNormals();
-    const mat = new THREE.MeshStandardMaterial({ map, roughness: 1, metalness: 0, polygonOffset: lift > 0, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+    const mat = new THREE.MeshStandardMaterial({ map, roughness: 1, metalness: 0, polygonOffset: lift === 0, polygonOffsetFactor: 2, polygonOffsetUnits: 4 });
     const edge = this.ext;
     mat.onBeforeCompile = (sh) => {
       sh.vertexShader = sh.vertexShader
