@@ -1,75 +1,118 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { skyAt, type SkyState, type Weather } from './sky.ts';
 import { shared } from './uniforms.ts';
 
 export interface View { target: [number, number, number]; dist: number; polar: number; azimuth: number }
 
-/** Renderer, camera, lights, sky dome and the animation of camera moves. */
+/**
+ * Renderer, camera, light and post-processing. The look (neutral tone mapping, bright hemisphere fill, warm sun,
+ * ambient occlusion by day and bloom by night, sky gradient, linear fog) follows ThreadAI's landing city;
+ * the sun itself sits where the real sun is.
+ */
+const C = {
+  skyDay: ['#2F5F91', '#8FB0D0', '#DCE6EF'], skyNight: ['#030814', '#0B1A33', '#2A3550'],
+  fog: '#C3D3E3', fogN: '#0F1B2E',
+  hemiSky: '#ffffff', hemiSkyN: '#6f86bf', hemiGround: '#c8d4e0', hemiGroundN: '#0a1120',
+  sun: '#ffecd2', sunN: '#9db4ff',
+};
+
 export class Engine {
   renderer: THREE.WebGLRenderer;
   scene = new THREE.Scene();
+  /** drawn after ambient occlusion so AO never smears small bright things (nav lights) */
+  overlay = new THREE.Scene();
   camera: THREE.PerspectiveCamera;
   controls: OrbitControls;
-  sun = new THREE.DirectionalLight(0xffffff, 2);
-  hemi = new THREE.HemisphereLight(0xbcd2ee, 0x8a7a66, 1);
-  moonLight = new THREE.DirectionalLight(0x9fb4e6, 0);
-  skyMat: THREE.ShaderMaterial;
+  sun = new THREE.DirectionalLight(C.sun, 2.8);
+  hemi = new THREE.HemisphereLight(C.hemiSky, C.hemiGround, 1.8);
   sky!: SkyState;
+  /** 0 = day, 1 = night (from the sun's altitude) */
+  night = 0;
   weather: Weather = { cloud: 0.2, precip: 0 };
   timeOffset = 0; // ms added to now (tour / time preview)
+  high: boolean;
+  private composer: EffectComposer | null = null;
+  private ao: GTAOPass | null = null;
+  private bloom: UnrealBloomPass | null = null;
+  private skyCanvas = document.createElement('canvas');
+  private skyTex: THREE.CanvasTexture;
+  private stars: THREE.Points;
   private fly: { from: View; to: View; t0: number; dur: number } | null = null;
   private tickers: ((dt: number, now: number) => void)[] = [];
   private last = performance.now();
+  private frames = 0;
+  private slow = 0;
+  private ratio: number;
   fps = 0;
 
   constructor(public canvas: HTMLCanvasElement, quality: 'high' | 'low') {
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: quality === 'high', powerPreference: 'high-performance', preserveDrawingBuffer: false });
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, quality === 'high' ? 2 : 1.25));
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.0;
-    this.renderer.shadowMap.enabled = quality === 'high';
+    this.high = quality === 'high';
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, stencil: true, powerPreference: 'high-performance' });
+    this.ratio = Math.min(devicePixelRatio, this.high ? 1.5 : 1);
+    this.renderer.setPixelRatio(this.ratio);
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.NeutralToneMapping;
+    this.renderer.shadowMap.enabled = this.high;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
-    this.camera = new THREE.PerspectiveCamera(38, 1, 4, 70000);
+    // the city never moves: the shadow map is refreshed every few frames instead of every frame
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = true;
+
+    this.camera = new THREE.PerspectiveCamera(30, 1, 10, 60000);
     this.controls = new OrbitControls(this.camera, canvas);
-    Object.assign(this.controls, { enableDamping: true, dampingFactor: 0.08, screenSpacePanning: false, minDistance: 60, maxDistance: 16000, maxPolarAngle: 1.38, zoomToCursor: true });
+    Object.assign(this.controls, { enableDamping: true, dampingFactor: 0.07, rotateSpeed: 0.5, screenSpacePanning: false, minDistance: 80, maxDistance: 16000, maxPolarAngle: Math.PI / 2 - 0.1, zoomToCursor: true });
     this.controls.addEventListener('start', () => (this.fly = null));
 
-    this.scene.fog = new THREE.FogExp2(0xdde6ee, 0.00005);
-    this.scene.add(this.hemi, this.sun, this.sun.target, this.moonLight, this.moonLight.target);
-    const s = this.sun.shadow;
-    s.mapSize.set(4096, 4096);
-    s.bias = -0.0004; s.normalBias = 0.6;
-    Object.assign(s.camera, { left: -1500, right: 1500, top: 1500, bottom: -1500, near: 10, far: 12000 });
-    this.sun.castShadow = true;
+    // sky: a vertical gradient, blue overhead to a pale horizon, deepening to navy at night
+    this.skyCanvas.width = 2; this.skyCanvas.height = 512;
+    this.skyTex = new THREE.CanvasTexture(this.skyCanvas);
+    this.skyTex.colorSpace = THREE.SRGBColorSpace;
+    this.scene.background = this.skyTex;
+    this.scene.fog = new THREE.Fog(C.fog, 2000, 4600);
 
-    this.skyMat = new THREE.ShaderMaterial({
-      side: THREE.BackSide, depthWrite: false, fog: false,
-      uniforms: { uHor: { value: new THREE.Color() }, uZen: { value: new THREE.Color() }, uSun: { value: new THREE.Vector3() }, uSunCol: { value: new THREE.Color() }, uMoon: { value: new THREE.Vector3() }, uMoonK: { value: 0 }, uNight: { value: 0 } },
-      vertexShader: 'varying vec3 vD; void main(){ vD = normalize(position); vec4 p = projectionMatrix * modelViewMatrix * vec4(position,1.); gl_Position = p.xyww; }',
-      fragmentShader: `varying vec3 vD; uniform vec3 uHor,uZen,uSun,uSunCol,uMoon; uniform float uMoonK,uNight;
-        float h(vec3 p){p=fract(p*.3183+.1);p*=17.;return fract(p.x*p.y*p.z*(p.x+p.y+p.z));}
-        void main(){ vec3 d=normalize(vD); float y=max(d.y,0.); vec3 c=mix(uHor,uZen,1.-exp(-y*3.2));
-          float s=max(dot(d,uSun),0.); c+=uSunCol*(pow(s,600.)*2.+pow(s,10.)*.06);
-          float m=max(dot(d,uMoon),0.); c+=vec3(.8,.85,.95)*uMoonK*(smoothstep(.9996,.9998,m)*2.+pow(m,40.)*.05);
-          vec3 q=floor(d*420.); float st=step(.9985,h(q))*uNight*smoothstep(.02,.2,d.y); c+=vec3(st);
-          if(d.y<0.) c=uHor*.92;
-          gl_FragColor=vec4(c,1.);
-          #include <tonemapping_fragment>
-          #include <colorspace_fragment>
-        }`,
-    });
-    const dome = new THREE.Mesh(new THREE.SphereGeometry(50000, 32, 16), this.skyMat);
-    dome.frustumCulled = false; dome.renderOrder = -1;
-    this.scene.add(dome);
+    this.scene.add(this.hemi, this.sun, this.sun.target);
+    if (this.high) {
+      this.sun.castShadow = true;
+      this.sun.shadow.mapSize.set(4096, 4096);
+      this.sun.shadow.bias = -0.0004;
+      this.sun.shadow.normalBias = 0.6;
+      Object.assign(this.sun.shadow.camera, { left: -1600, right: 1600, top: 1600, bottom: -1600, near: 10, far: 9000 });
+    }
+    this.stars = makeStars();
+    this.scene.add(this.stars);
+
+    if (this.high) {
+      const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, stencilBuffer: true });
+      this.composer = new EffectComposer(this.renderer, rt);
+      this.composer.addPass(new RenderPass(this.scene, this.camera));
+      this.ao = new GTAOPass(this.scene, this.camera, 1, 1);
+      this.ao.updateGtaoMaterial({ radius: 14, distanceExponent: 1.4, thickness: 6, scale: 1.2, samples: 8 });
+      this.ao.blendIntensity = 0.8;
+      this.composer.addPass(this.ao);
+      this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0, 0.3, 0.92);
+      this.bloom.enabled = false;
+      this.composer.addPass(this.bloom);
+      const marks = new RenderPass(this.overlay, this.camera);
+      marks.clear = false;
+      this.composer.addPass(marks);
+      this.composer.addPass(new OutputPass());
+    }
     addEventListener('resize', () => this.resize());
     this.resize();
   }
 
   resize() {
-    const w = this.canvas.clientWidth, h = this.canvas.clientHeight;
+    const w = this.canvas.clientWidth || 1, h = this.canvas.clientHeight || 1;
     this.renderer.setSize(w, h, false);
+    this.composer?.setSize(w, h);
     this.camera.aspect = w / h;
+    this.camera.fov = w / h < 1 ? 48 : 30;
     this.camera.updateProjectionMatrix();
   }
 
@@ -77,21 +120,47 @@ export class Engine {
 
   now() { return Date.now() + this.timeOffset; }
 
+  private drawSky(n: number, warm: THREE.Color) {
+    const g = this.skyCanvas.getContext('2d')!, grad = g.createLinearGradient(0, 0, 0, 512), c = new THREE.Color();
+    [0, 0.6, 1].forEach((stop, i) => {
+      c.set(C.skyDay[i]).lerp(new THREE.Color(C.skyNight[i]), n);
+      // the horizon picks up the colour of a low sun at dawn and dusk
+      if (i === 2) c.lerp(warm, this.twilight * 0.45);
+      grad.addColorStop(stop, '#' + c.getHexString());
+    });
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 2, 512);
+    this.skyTex.needsUpdate = true;
+  }
+
+  private twilight = 0;
+
   updateSky() {
     const k = (this.sky = skyAt(this.now(), this.weather));
-    this.sun.color.copy(k.sunCol);
-    this.sun.intensity = 1.15;
-    this.hemi.color.copy(k.skyCol).multiplyScalar(2.4);
-    this.hemi.groundColor.copy(k.gndCol).multiplyScalar(2.4);
-    this.moonLight.intensity = k.moon * 0.6;
-    const fog = this.scene.fog as THREE.FogExp2;
-    fog.color.copy(k.fog);
-    fog.density = k.fogDensity;
-    const u = this.skyMat.uniforms;
-    u.uHor.value.copy(k.horizon); u.uZen.value.copy(k.zenith); u.uSun.value.copy(k.sunDir); u.uSunCol.value.copy(k.sunCol);
-    u.uMoon.value.copy(k.moonDir); u.uMoonK.value = k.moon; u.uNight.value = k.night;
-    shared.uLamps.value = k.lamps;
+    const n = THREE.MathUtils.smoothstep(-k.sunAlt, -6, 8); // 0 with the sun above 6°, 1 once it is 8° below
+    this.night = n;
+    this.twilight = Math.max(0, 1 - Math.abs(k.sunAlt - 1) / 9) * (1 - n * 0.6);
+    const overcast = THREE.MathUtils.smoothstep(this.weather.cloud, 0.55, 1);
+    const warm = new THREE.Color(1.0, 0.62, 0.38);
+    this.drawSky(n, warm);
+    (this.scene.fog as THREE.Fog).color.set(C.fog).lerp(new THREE.Color(C.fogN), n).lerp(new THREE.Color('#b9c2cc'), overcast * (1 - n) * 0.6);
+    this.hemi.intensity = THREE.MathUtils.lerp(1.8, 0.32, n) * (1 - overcast * 0.15);
+    this.hemi.color.set(C.hemiSky).lerp(new THREE.Color(C.hemiSkyN), n);
+    this.hemi.groundColor.set(C.hemiGround).lerp(new THREE.Color(C.hemiGroundN), n);
+    this.sun.intensity = THREE.MathUtils.lerp(2.8, 0.38, n) * (1 - overcast * 0.7);
+    this.sun.color.set(C.sun).lerp(warm, this.twilight * 0.7).lerp(new THREE.Color(C.sunN), n);
+    // by night the "sun" light is the moon, from where the moon is (or overhead-ish if it's down)
+    this.sunDir.copy(n > 0.5 ? (k.moonDir.y > 0.15 ? k.moonDir : new THREE.Vector3(-0.3, 0.8, 0.4).normalize()) : k.sunDir);
+    const lit = THREE.MathUtils.smoothstep(n, 0.25, 1);
+    shared.uLamps.value = lit;
+    (this.stars.material as THREE.PointsMaterial).opacity = lit;
+    this.stars.visible = lit > 0.01;
+    if (this.bloom) { this.bloom.strength = 0.5 * lit; this.bloom.enabled = lit > 0.01; }
+    if (this.ao) this.ao.enabled = n < 0.6; // AO hardly reads at night; bloom takes its budget
+    this.renderer.shadowMap.needsUpdate = true;
   }
+
+  sunDir = new THREE.Vector3(0.4, 0.7, 0.3);
 
   getView(): View {
     const c = this.controls, off = this.camera.position.clone().sub(c.target), sph = new THREE.Spherical().setFromVector3(off);
@@ -124,18 +193,60 @@ export class Engine {
       });
       if (t >= 1) this.fly = null;
     } else this.controls.update();
-    // shadows follow the view: a 3 km box around the look-at point, snapped to texels to avoid shimmer
+
+    // fog and shadows scale with how far out the camera is (ThreadAI's 2000..4600 m at an 1800 m view)
     const tgt = this.controls.target, dist = this.camera.position.distanceTo(tgt);
-    const half = Math.min(3000, Math.max(500, dist * 0.9));
-    const sc = this.sun.shadow.camera;
-    if (sc.right !== half) { Object.assign(sc, { left: -half, right: half, top: half, bottom: -half }); sc.updateProjectionMatrix(); }
-    const texel = (2 * half) / 4096, snap = (v: number) => Math.round(v / texel) * texel;
-    this.sun.target.position.set(snap(tgt.x), tgt.y, snap(tgt.z));
-    this.sun.position.copy(this.sun.target.position).addScaledVector(this.sky.sunDir, 5000);
-    this.moonLight.target.position.copy(tgt);
-    this.moonLight.position.copy(tgt).addScaledVector(this.sky.moonDir, 5000);
+    const fog = this.scene.fog as THREE.Fog;
+    fog.near = Math.max(1400, dist * 1.1);
+    fog.far = fog.near + Math.max(2600, dist * 1.5);
+    if (this.high) {
+      const half = THREE.MathUtils.clamp(dist * 0.95, 500, 3200), sc = this.sun.shadow.camera;
+      if (Math.abs(sc.right - half) > 1) { Object.assign(sc, { left: -half, right: half, top: half, bottom: -half }); sc.updateProjectionMatrix(); this.renderer.shadowMap.needsUpdate = true; }
+      const texel = (2 * half) / 4096, snap = (v: number) => Math.round(v / texel) * texel;
+      const tp = this.sun.target.position;
+      if (Math.abs(tp.x - snap(tgt.x)) > texel * 8 || Math.abs(tp.z - snap(tgt.z)) > texel * 8) this.renderer.shadowMap.needsUpdate = true;
+      tp.set(snap(tgt.x), tgt.y, snap(tgt.z));
+      this.sun.position.copy(tp).addScaledVector(this.sunDir, 6000);
+      // moving things (vehicles, clouds) cast shadows too, so refresh a few times a second
+      if (++this.frames % 8 === 0) this.renderer.shadowMap.needsUpdate = true;
+    }
+    this.stars.position.copy(this.camera.position);
     for (const f of this.tickers) f(dt, now);
-    this.renderer.render(this.scene, this.camera);
+
+    // adaptive resolution: if frames stay slow, render fewer pixels rather than stutter
+    this.slow = this.slow * 0.95 + (dt > 1 / 40 ? 1 : 0) * 0.05;
+    if (this.slow > 0.6 && this.ratio > 0.7 && now > 8000) {
+      this.ratio = Math.max(0.7, this.ratio - 0.15);
+      this.renderer.setPixelRatio(this.ratio);
+      this.composer?.setPixelRatio(this.ratio);
+      this.resize();
+      this.slow = 0;
+    }
+    if (this.composer) this.composer.render();
+    else {
+      this.renderer.render(this.scene, this.camera);
+      this.renderer.autoClear = false;
+      this.renderer.render(this.overlay, this.camera);
+      this.renderer.autoClear = true;
+    }
     requestAnimationFrame(this.frame);
   };
+}
+
+function makeStars() {
+  const p: number[] = [], c: number[] = [];
+  const h = (i: number) => { const x = Math.sin(i * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+  for (let i = 0; i < 1600; i++) {
+    const a = h(i * 1.3) * Math.PI * 2, e = 0.08 + Math.pow(h(i * 2.7), 0.7) * 1.3;
+    p.push(Math.cos(a) * Math.cos(e) * 40000, Math.sin(e) * 40000, Math.sin(a) * Math.cos(e) * 40000);
+    const b = 0.4 + h(i * 3.9) * 0.6;
+    c.push(b, b, b * (0.9 + h(i) * 0.2));
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(c, 3));
+  const m = new THREE.Points(g, new THREE.PointsMaterial({ size: 1.6, sizeAttenuation: false, vertexColors: true, transparent: true, opacity: 0, fog: false, depthWrite: false }));
+  m.visible = false;
+  m.frustumCulled = false;
+  return m;
 }
