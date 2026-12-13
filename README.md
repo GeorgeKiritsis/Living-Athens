@@ -64,7 +64,6 @@ Planes, buses, trolleys, metro and tram move over a miniature of the city, under
   - monuments at their real OSM heights;
   - the rock carved into the terrain: a level plateau, a short limestone cliff band and the fortification walls;
   - outcrops, olive trees and cypresses on the slopes;
-  - floodlit at night, with the Greek flag waving on the belvedere.
 - **Hand-made from photos:**
   - the Tzistarakis Mosque and Panagia Pantanassa (Monastiraki);
   - Omonia's fountain with its jets;
