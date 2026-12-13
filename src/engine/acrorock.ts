@@ -58,7 +58,7 @@ export function buildRock(edge: number[], topReal: number, heightAt: (x: number,
   for (let i = 1; i < N; i++) arc[i] = arc[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
 
   // ---- rows of the face, top to bottom: v = 0 parapet .. 1 below the ground
-  const ROWS = 3; // parapet, wall top, wall foot (buried in the steep band)
+  const ROWS = 2; // parapet, wall top, wall foot (buried in the steep band)
   const pos: number[] = [], vv: number[] = [], band: number[] = [];
   const keep: boolean[] = [];
   const WALL = 7 * RELIEF; // walls and their foundations above the bare rock
@@ -126,10 +126,10 @@ export function buildRock(edge: number[], topReal: number, heightAt: (x: number,
   g.setAttribute('aV', new THREE.Float32BufferAttribute(vv, 1));
   g.setAttribute('aBand', new THREE.Float32BufferAttribute(band, 1));
   g.setIndex(idx);
-  const flat = g.toNonIndexed();
-  flat.computeVertexNormals();
+  g.computeVertexNormals();
+  const flat = g;
 
-  const mat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.93, metalness: 0, flatShading: true, side: THREE.DoubleSide });
+  const mat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.93, metalness: 0, side: THREE.DoubleSide });
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uLamps = shared.uAcroGlow;
     sh.uniforms.uTop = { value: top };
@@ -171,7 +171,7 @@ export function buildRock(edge: number[], topReal: number, heightAt: (x: number,
         {
           // floodlights at the foot light the whole face, a little less on the parapet and where it meets the slope
           float glow = (1.0 - 0.35 * smoothstep(0.1, 0.0, vV)) * (1.0 - smoothstep(0.82, 1.0, vV));
-          totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.68, 0.36) * glow * uLamps * 0.75;
+          totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.68, 0.36) * glow * uLamps * 0.45;
         }`);
   };
   const mesh = new THREE.Mesh(flat, mat);

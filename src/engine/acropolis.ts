@@ -84,10 +84,10 @@ export async function buildAcropolis(heightAt: (x: number, z: number) => number)
     group,
     rockTop: Y(rk.top),
     setNight(lit: number) {
-      marbleMat.emissiveIntensity = 0.55 * lit;
+      marbleMat.emissiveIntensity = 0.22 * lit;
       rockMat.emissiveIntensity = 0.35 * lit;
       shared.uAcroGlow.value = lit;
-      for (const l of floods) l.intensity = 900 * lit;
+      for (const l of floods) l.intensity = 2200 * lit;
       fill.intensity = 0;
     },
   };
