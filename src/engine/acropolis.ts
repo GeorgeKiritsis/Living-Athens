@@ -43,10 +43,11 @@ export async function buildAcropolis(heightAt: (x: number, z: number) => number)
   // ---- the rock itself is carved into the terrain by the bake (level plateau, cliffs, talus); here only
   // limestone outcrops break through the cliff face and the slopes, as on Lycabettus
   const rockMat = new THREE.MeshStandardMaterial({ roughness: 1, flatShading: true, emissive: '#6b4a1e', emissiveIntensity: 0 });
+  // only the fortification walls are a mesh; the rock itself is terrain (as on Lycabettus)
   const cliff = buildRock(rk.r, rk.top, heightAt);
   cliff.userData.inspect = { kind: 'landmark', name: 'Acropolis' };
   group.add(cliff);
-  // scree: fallen blocks at the foot of the cliffs
+  // limestone outcrops breaking through the steep band and the slope below, as on Lycabettus
   const rock = outcrops(rk.r, Y(rk.top), heightAt, rockMat);
   group.add(rock);
 
@@ -83,7 +84,7 @@ export async function buildAcropolis(heightAt: (x: number, z: number) => number)
     group,
     rockTop: Y(rk.top),
     setNight(lit: number) {
-      marbleMat.emissiveIntensity = 0.32 * lit;
+      marbleMat.emissiveIntensity = 0.55 * lit;
       rockMat.emissiveIntensity = 0.35 * lit;
       shared.uAcroGlow.value = lit;
       for (const l of floods) l.intensity = 900 * lit;
@@ -101,7 +102,7 @@ function outcrops(edge: number[], top: number, heightAt: (x: number, z: number) 
   let area = 0;
   for (let i = 0; i < pts.length; i++) { const [ax, az] = pts[i], [bx, bz] = pts[(i + 1) % pts.length]; area += ax * bz - bx * az; }
   const sgn = area > 0 ? -1 : 1;
-  const N = 520;
+  const N = 900;
   const mesh = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), mat, N);
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), v = new THREE.Vector3(), sc = new THREE.Vector3(), c = new THREE.Color();
   let seed = 17, n = 0;
@@ -115,15 +116,15 @@ function outcrops(edge: number[], top: number, heightAt: (x: number, z: number) 
     while (per[i + 1] < t) i++;
     const [ax, az] = pts[i], [bx, bz] = pts[(i + 1) % pts.length], f = (t - per[i]) / (per[i + 1] - per[i] || 1);
     const dx = bx - ax, dz = bz - az, l = Math.hypot(dx, dz) || 1, nx = (sgn * dz) / l, nz = (-sgn * dx) / l;
-    const out = 14 + Math.pow(rnd(), 1.4) * 40; // fallen blocks on the talus below the cliffs
+    const out = 4 + Math.pow(rnd(), 1.3) * 45; // most on the steep band, some further down
     const x = ax + dx * f + nx * out, z = az + dz * f + nz * out;
     const y = heightAt(x, z);
-    if (top - y < 30) continue; // only below the cliffs
-    const big = 0.8 + rnd() * 2.4;
+    if (top - y < 4) continue; // not on the rim
+    const big = out < 14 ? 4 + rnd() * 6 : 1.5 + rnd() * 3.5;
     sc.set(big * (1 + rnd() * 0.8), big * (0.7 + rnd() * 0.9), big * (0.8 + rnd() * 0.6));
     q.setFromEuler(e.set(rnd() * 0.6, rnd() * 6.28, rnd() * 0.6));
     mesh.setMatrixAt(n, m4.compose(v.set(x, y + big * 0.2, z), q, sc));
-    mesh.setColorAt(n, c.set('#B5A68A').offsetHSL(0, 0, (rnd() - 0.5) * 0.1));
+    mesh.setColorAt(n, c.set(out < 14 ? '#C9B898' : '#BFB197').offsetHSL(0, 0, (rnd() - 0.5) * 0.12));
     n++;
   }
   mesh.count = n;

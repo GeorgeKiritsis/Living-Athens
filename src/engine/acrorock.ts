@@ -58,7 +58,7 @@ export function buildRock(edge: number[], topReal: number, heightAt: (x: number,
   for (let i = 1; i < N; i++) arc[i] = arc[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
 
   // ---- rows of the face, top to bottom: v = 0 parapet .. 1 below the ground
-  const ROWS = 15;
+  const ROWS = 3; // parapet, wall top, wall foot (buried in the steep band)
   const pos: number[] = [], vv: number[] = [], band: number[] = [];
   const keep: boolean[] = [];
   const WALL = 7 * RELIEF; // walls and their foundations above the bare rock
@@ -85,8 +85,8 @@ export function buildRock(edge: number[], topReal: number, heightAt: (x: number,
       let y: number, out: number, b: number;
       if (k <= 2) {
         // parapet and wall: vertical, slight batter
-        y = [top + 1.2 * RELIEF, top - 0.2, wallBase][k];
-        out = [0.0, 0.15, 0.9][k];
+        y = [top + 1.6 * RELIEF, top - 0.2, top - 16][k];
+        out = [0.0, 0.2, 0.6][k];
         b = 0;
       } else {
         const t = (k - 2) / (ROWS - 2); // 0 wall foot .. 1 below ground
