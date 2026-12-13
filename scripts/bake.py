@@ -1,0 +1,789 @@
+# /// script
+# requires-python = ">=3.11,<3.13"
+# dependencies = [
+#   "osmium>=4.0",
+#   "shapely>=2.0",
+#   "numpy>=1.26",
+#   "scipy>=1.11",
+#   "rasterio>=1.3",
+#   "pillow>=10",
+# ]
+# ///
+"""Bake the static Athens scene into public/data/.
+
+    uv run scripts/bake.py            # everything
+
+Inputs are downloaded once into .cache/ (Geofabrik Greece extract, Copernicus DEM, STASY GTFS).
+Local frame: metres from CENTER, x east, z south, y up (same convention as Living Boston).
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import gzip
+import io
+import json
+import math
+import struct
+import sys
+import time
+import urllib.request
+import zipfile
+from collections import defaultdict
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parent.parent
+CACHE = ROOT / ".cache"
+OUT = ROOT / "public" / "data"
+
+CENTER = (37.975, 23.735)  # lat, lon (between Syntagma and Monastiraki)
+EXT = 10240  # half size of the whole map, metres
+MID = 5000  # buildings stop here
+CORE = 2000  # full-detail buildings inside this square
+GRID = 20  # terrain spacing, metres
+BUDGET_MB = 15
+
+PBF_URL = "https://download.geofabrik.de/europe/greece-latest.osm.pbf"
+GTFS_URL = "https://data.gov.gr/dataset/4e897a75-975a-4ce7-af65-f32ea01f93b9/resource/5e3858ee-d9ba-48c2-9015-744ea160976d/download/stasy_gtfs.zip"
+DEM_URL = "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N{lat:02d}_00_E{lon:03d}_00_DEM/Copernicus_DSM_COG_10_N{lat:02d}_00_E{lon:03d}_00_DEM.tif"
+
+# Acropolis summit: OSM footprints here are replaced by hand-built temples in the client.
+ACROPOLIS = (37.9705, 23.7237, 37.9725, 23.7290)
+
+# --- geo -------------------------------------------------------------------
+_p = math.radians(CENTER[0])
+M_LAT = 111132.954 - 559.822 * math.cos(2 * _p) + 1.175 * math.cos(4 * _p)
+M_LON = 111412.84 * math.cos(_p) - 93.5 * math.cos(3 * _p) + 0.118 * math.cos(5 * _p)
+
+
+def to_xz(lat, lon):
+    return (lon - CENTER[1]) * M_LON, -(lat - CENTER[0]) * M_LAT
+
+
+def to_latlon(x, z):
+    return -z / M_LAT + CENTER[0], x / M_LON + CENTER[1]
+
+
+LAT0, LON0 = to_latlon(-EXT, EXT)  # south-west
+LAT1, LON1 = to_latlon(EXT, -EXT)  # north-east
+
+
+def log(*a):
+    print(f"[{time.perf_counter() - T0:6.1f}s]", *a, flush=True)
+
+
+def fetch(url: str, name: str) -> Path:
+    CACHE.mkdir(exist_ok=True)
+    path = CACHE / name
+    if path.exists() and path.stat().st_size > 0:
+        return path
+    log(f"downloading {name} ...")
+    tmp = path.with_suffix(".part")
+    req = urllib.request.Request(url, headers={"User-Agent": "LivingAthens-bake/0.1"})
+    with urllib.request.urlopen(req, timeout=120) as r, open(tmp, "wb") as f:
+        while chunk := r.read(1 << 20):
+            f.write(chunk)
+    tmp.rename(path)
+    return path
+
+
+# --- container -------------------------------------------------------------
+def write_pack(name: str, arrays: dict[str, np.ndarray], meta: dict | None = None) -> int:
+    """Tiny binary container: 'LAT1', u32 header length, JSON header, 4-byte aligned arrays; gzipped."""
+    header = {"meta": meta or {}, "arrays": {}}
+    body = io.BytesIO()
+    for k, a in arrays.items():
+        a = np.ascontiguousarray(a)
+        header["arrays"][k] = [a.dtype.str.lstrip("<|"), body.tell(), int(a.size)]
+        body.write(a.tobytes())
+        body.write(b"\0" * (-body.tell() % 4))
+    hj = json.dumps(header, separators=(",", ":")).encode()
+    hj += b" " * (-(len(hj) + 8) % 4)
+    raw = b"LAT1" + struct.pack("<I", len(hj)) + hj + body.getvalue()
+    data = gzip.compress(raw, 9, mtime=0)
+    (OUT / name).write_bytes(data)
+    log(f"wrote {name}: {len(data) / 1e6:.2f} MB ({len(raw) / 1e6:.2f} MB raw)")
+    return len(data)
+
+
+def write_json(name: str, obj) -> int:
+    data = gzip.compress(json.dumps(obj, separators=(",", ":"), ensure_ascii=False).encode(), 9, mtime=0)
+    (OUT / name).write_bytes(data)
+    log(f"wrote {name}: {len(data) / 1e6:.2f} MB")
+    return len(data)
+
+
+# --- terrain ---------------------------------------------------------------
+def bake_terrain():
+    import rasterio
+    from rasterio.windows import from_bounds
+    from scipy import ndimage
+
+    n = int(2 * EXT / GRID) + 1
+    xs = np.linspace(-EXT, EXT, n)
+    zs = np.linspace(-EXT, EXT, n)
+    X, Z = np.meshgrid(xs, zs)
+    LAT, LON = to_latlon(X, Z)
+    H = np.full(X.shape, np.nan, np.float32)
+    for tlat in range(int(math.floor(LAT0)), int(math.floor(LAT1)) + 1):
+        for tlon in range(int(math.floor(LON0)), int(math.floor(LON1)) + 1):
+            url = DEM_URL.format(lat=tlat, lon=tlon)
+            try:
+                src_path = fetch(url, f"dem_N{tlat}E{tlon:03d}.tif")
+            except Exception as e:  # tile over open sea may not exist
+                log(f"DEM tile N{tlat}E{tlon} unavailable: {e}")
+                continue
+            with rasterio.open(src_path) as src:
+                b = (max(LON0, tlon) - 0.01, max(LAT0, tlat) - 0.01, min(LON1, tlon + 1) + 0.01, min(LAT1, tlat + 1) + 0.01)
+                win = from_bounds(*b, transform=src.transform).round_offsets().round_lengths()
+                arr = src.read(1, window=win).astype(np.float32)
+                tr = src.window_transform(win)
+            inside = (LAT >= tlat) & (LAT < tlat + 1) & (LON >= tlon) & (LON < tlon + 1)
+            col = (LON[inside] - tr.c) / tr.a - 0.5
+            row = (LAT[inside] - tr.f) / tr.e - 0.5
+            H[inside] = ndimage.map_coordinates(arr, [row, col], order=1, mode="nearest")
+    H = np.nan_to_num(H, nan=0.0)
+    # GLO-30 is a surface model: open it with a ~140 m footprint to strip buildings and trees, then smooth.
+    dtm = ndimage.grey_opening(H, size=(7, 7))
+    dtm = ndimage.gaussian_filter(dtm, 1.2)
+    # keep the real rock outcrops (Acropolis, Lycabettus summits) a little sharper than the city floor
+    rough = ndimage.gaussian_filter(H, 0.8)
+    steep = ndimage.gaussian_filter((ndimage.sobel(dtm, 0) ** 2 + ndimage.sobel(dtm, 1) ** 2) ** 0.5, 2)
+    w = np.clip((steep - 20) / 60, 0, 1)
+    dtm = dtm * (1 - w) + np.minimum(rough, dtm + 15) * w
+    return xs, zs, dtm.astype(np.float32)
+
+
+class Terrain:
+    def __init__(self, xs, zs, h):
+        self.x0, self.dx, self.h = xs[0], xs[1] - xs[0], h
+        self.n = len(xs)
+
+    def at(self, x, z):
+        from scipy import ndimage
+
+        x = np.asarray(x, np.float64)
+        z = np.asarray(z, np.float64)
+        return ndimage.map_coordinates(self.h, [(z - self.x0) / self.dx, (x - self.x0) / self.dx], order=1, mode="nearest")
+
+
+# --- OSM -------------------------------------------------------------------
+HEIGHT_DEFAULT_LEVELS = {"house": 2, "detached": 2, "semidetached_house": 2, "bungalow": 1, "garage": 1, "garages": 1, "shed": 1,
+                         "kiosk": 1, "roof": 1, "hut": 1, "cabin": 1, "service": 1, "carport": 1, "greenhouse": 1, "toilets": 1}
+BUILDING_KIND = {"church": 2, "chapel": 2, "cathedral": 2, "temple": 2, "mosque": 2, "monastery": 2,
+                 "university": 3, "school": 3, "public": 3, "government": 3, "civic": 3, "hospital": 3, "museum": 3,
+                 "commercial": 4, "retail": 4, "office": 4, "hotel": 4,
+                 "ruins": 5, "roof": 6, "industrial": 7, "warehouse": 7}
+
+GREEN = {
+    ("leisure", "park"): "park", ("leisure", "garden"): "park", ("leisure", "playground"): "park", ("leisure", "pitch"): "pitch",
+    ("leisure", "stadium"): "pitch", ("leisure", "track"): "pitch", ("leisure", "nature_reserve"): "wood",
+    ("landuse", "grass"): "grass", ("landuse", "recreation_ground"): "park", ("landuse", "village_green"): "grass", ("landuse", "meadow"): "grass",
+    ("landuse", "forest"): "wood", ("natural", "wood"): "wood", ("natural", "scrub"): "scrub", ("natural", "heath"): "scrub",
+    ("natural", "grassland"): "grass", ("landuse", "cemetery"): "cemetery", ("amenity", "grave_yard"): "cemetery",
+    ("landuse", "orchard"): "scrub", ("landuse", "vineyard"): "scrub",
+    ("natural", "bare_rock"): "rock", ("natural", "rock"): "rock",
+    ("natural", "water"): "water", ("water", "pond"): "water", ("leisure", "swimming_pool"): "pool",
+    ("landuse", "residential"): "res", ("landuse", "commercial"): "com", ("landuse", "retail"): "com", ("landuse", "industrial"): "ind",
+    ("landuse", "railway"): "ind", ("amenity", "parking"): "paved", ("place", "square"): "plaza", ("highway", "pedestrian"): "plaza",
+    ("area:highway", "pedestrian"): "plaza", ("amenity", "university"): "campus", ("amenity", "school"): "campus", ("amenity", "hospital"): "campus",
+    ("aeroway", "aerodrome"): "paved", ("landuse", "construction"): "bare", ("landuse", "brownfield"): "bare",
+}
+ROAD_W = {"motorway": 22, "trunk": 18, "primary": 15, "secondary": 12, "tertiary": 10, "motorway_link": 8, "trunk_link": 8,
+          "primary_link": 8, "secondary_link": 7, "tertiary_link": 7, "unclassified": 7, "residential": 7, "living_street": 6,
+          "service": 4, "pedestrian": 5, "footway": 2.5, "path": 2, "steps": 2.5, "cycleway": 2.5, "track": 3}
+MAJOR = {"motorway", "trunk", "primary", "secondary", "motorway_link", "trunk_link", "primary_link"}
+
+
+def parse_height(t) -> float | None:
+    for key in ("height", "building:height"):
+        v = t.get(key)
+        if v:
+            try:
+                s = v.replace("m", "").replace(",", ".").strip()
+                return float(s.split(";")[0].split()[0])
+            except ValueError:
+                pass
+    v = t.get("building:levels")
+    if v:
+        try:
+            lv = float(v.replace(",", ".").split(";")[0])
+            roof = float(t.get("roof:levels", "0").replace(",", ".") or 0)
+            return (lv + roof) * 3.2 + 0.8
+        except ValueError:
+            pass
+    return None
+
+
+def hash01(i: int) -> float:
+    i = (i * 2654435761) & 0xFFFFFFFF
+    i ^= i >> 15
+    i = (i * 2246822519) & 0xFFFFFFFF
+    i ^= i >> 13
+    return (i & 0xFFFF) / 65535.0
+
+
+def inside_ext(lat, lon, half=EXT):
+    x, z = to_xz(lat, lon)
+    return -half <= x <= half and -half <= z <= half
+
+
+def read_osm(pbf: Path):
+    import osmium
+    from osmium.filter import KeyFilter, EntityFilter
+    from osmium.osm import NODE, WAY, AREA, RELATION
+
+    pad = 0.005
+    b = (LAT0 - pad, LON0 - pad, LAT1 + pad, LON1 + pad)
+
+    def in_box(lat, lon):
+        return b[0] <= lat <= b[2] and b[1] <= lon <= b[3]
+
+    out = {"buildings": [], "areas": [], "roads": [], "rails": {}, "trees": [], "tree_rows": [], "routes": [], "places": [], "coast": []}
+    keys = ("building", "highway", "railway", "landuse", "leisure", "natural", "amenity", "place", "area:highway", "aeroway", "route", "water")
+    fp = osmium.FileProcessor(str(pbf)).with_locations().with_areas().with_filter(KeyFilter(*keys))
+    for o in fp:
+        t = o.tags
+        if o.is_node():
+            loc = o.location
+            if not loc.valid() or not in_box(loc.lat, loc.lon):
+                continue
+            nat = t.get("natural")
+            if nat == "tree":
+                out["trees"].append((loc.lat, loc.lon, t.get("leaf_type", ""), t.get("species", "") or t.get("genus", "")))
+            elif t.get("place") in ("suburb", "neighbourhood", "quarter"):
+                out["places"].append({"name": t.get("name", ""), "en": t.get("name:en", ""), "kind": t.get("place"), "lat": loc.lat, "lon": loc.lon})
+        elif o.is_way():
+            nodes = o.nodes
+            if len(nodes) < 2:
+                continue
+            first = nodes[0].location
+            last = nodes[len(nodes) - 1].location
+            if not (first.valid() and (in_box(first.lat, first.lon) or in_box(last.lat, last.lon))):
+                mid = nodes[len(nodes) // 2].location
+                if not (mid.valid() and in_box(mid.lat, mid.lon)):
+                    continue
+            coords = [(n.location.lat, n.location.lon) for n in nodes if n.location.valid()]
+            hw = t.get("highway")
+            rw = t.get("railway")
+            if t.get("natural") == "coastline":
+                out["coast"].append(coords)
+            if hw in ROAD_W and t.get("area") != "yes":
+                out["roads"].append((hw, coords, t.get("tunnel") in ("yes", "building_passage") or t.get("layer", "0").startswith("-"), t.get("bridge") == "yes"))
+            if rw in ("subway", "light_rail", "tram", "rail", "narrow_gauge") and t.get("service") not in ("yard", "siding", "spur"):
+                tunnel = t.get("tunnel") in ("yes", "covered") or t.get("layer", "0").startswith("-") or t.get("location") == "underground"
+                out["rails"][o.id] = {"kind": rw, "coords": coords, "ids": [n.ref for n in nodes], "tunnel": tunnel}
+            if t.get("natural") == "tree_row":
+                out["tree_rows"].append(coords)
+        elif o.is_area():
+            try:
+                rings = [[(n.lat, n.lon) for n in ring] for ring in o.outer_rings()]
+            except Exception:
+                continue
+            if not rings or not rings[0]:
+                continue
+            lat, lon = rings[0][0]
+            if not in_box(lat, lon):
+                continue
+            holes = []
+            for ring in o.outer_rings():
+                holes += [[(n.lat, n.lon) for n in inner] for inner in o.inner_rings(ring)]
+            if "building" in t and t.get("building") not in ("no", "construction", "demolished", "proposed"):
+                h = parse_height(t)
+                bt = t.get("building")
+                if bt == "yes":
+                    bt = t.get("amenity") or t.get("tourism") or t.get("historic") or "yes"
+                out["buildings"].append({"id": o.id, "rings": rings, "h": h, "type": bt, "name": t.get("name:en") or t.get("name", ""), "historic": "historic" in t})
+            for (k, v), cls in GREEN.items():
+                if t.get(k) == v:
+                    out["areas"].append((cls, rings, holes))
+                    break
+        elif o.is_relation():
+            if t.get("route") in ("subway", "light_rail", "tram", "train") and t.get("type") == "route":
+                out["routes"].append({"id": o.id, "route": t.get("route"), "ref": t.get("ref", ""), "name": t.get("name:en") or t.get("name", ""),
+                                      "colour": t.get("colour", ""), "ways": [m.ref for m in o.members if m.type == "w"]})
+    return out
+
+
+# --- buildings -------------------------------------------------------------
+def bake_buildings(osm, terrain: Terrain, stats):
+    from shapely import Polygon, MultiPolygon, union_all, simplify, make_valid
+    from shapely.geometry import box
+
+    ax0, az1 = to_xz(ACROPOLIS[0], ACROPOLIS[1])
+    ax1, az0 = to_xz(ACROPOLIS[2], ACROPOLIS[3])
+    core, mid = [], defaultdict(list)
+    named = []
+    for bld in osm["buildings"]:
+        for ring in bld["rings"]:
+            pts = [to_xz(lat, lon) for lat, lon in ring]
+            if len(pts) < 4:
+                continue
+            xs = [p[0] for p in pts]
+            zs = [p[1] for p in pts]
+            cx, cz = sum(xs) / len(xs), sum(zs) / len(zs)
+            if max(abs(cx), abs(cz)) > MID:
+                continue
+            if ax0 <= cx <= ax1 and az0 <= cz <= az1:
+                continue
+            h = bld["h"]
+            kind = BUILDING_KIND.get(bld["type"], 1 if bld["historic"] else 0)
+            if h is None:
+                lv = HEIGHT_DEFAULT_LEVELS.get(bld["type"], 4)
+                if lv == 4:  # Athens' default: the 4-6 storey polykatoikia
+                    lv = 4 + (1 if hash01(bld["id"]) > 0.55 else 0) + (1 if hash01(bld["id"] + 7) > 0.8 else 0)
+                h = lv * 3.2 + (0.8 if lv > 1 else 0.3)
+                if kind == 2:
+                    h = 11.0
+            h = float(min(max(h, 2.5), 250))
+            poly = Polygon(pts)
+            if not poly.is_valid:
+                poly = make_valid(poly)
+                if not isinstance(poly, (Polygon, MultiPolygon)):
+                    continue
+            if poly.area < 6:
+                continue
+            if max(abs(cx), abs(cz)) <= CORE:
+                core.append((poly, h, kind, bld["id"]))
+                if bld["name"] and kind in (1, 2, 3) and poly.area > 400:
+                    named.append({"name": bld["name"], "x": round(cx), "z": round(cz), "h": round(h)})
+            else:
+                key = (int((cx + MID) // 500), int((cz + MID) // 500))
+                mid[key].append((poly, h, kind))
+    log(f"buildings: core {len(core)}, mid {sum(len(v) for v in mid.values())} (before merge)")
+
+    outs = []  # (exterior coords ndarray, h, kind, seed)
+    for poly, h, kind, bid in core:
+        p = simplify(poly, 0.25)
+        for g in getattr(p, "geoms", [p]):
+            if isinstance(g, Polygon) and g.area >= 6:
+                outs.append((np.asarray(g.exterior.coords)[:-1], h, kind, hash01(bid)))
+    n_core = len(outs)
+    # Outside the core, merge neighbours of similar height into block-sized masses.
+    for key, items in mid.items():
+        groups = defaultdict(list)
+        for poly, h, kind in items:
+            groups[int(h // 7)].append((poly, h))
+        for _, g in groups.items():
+            u = union_all([p.buffer(1.2, join_style="mitre") for p, _ in g]).buffer(-1.2, join_style="mitre")
+            h = float(np.mean([hh for _, hh in g]))
+            for piece in getattr(u, "geoms", [u]):
+                if not isinstance(piece, Polygon) or piece.area < 60:
+                    continue
+                s = simplify(piece, 2.0)
+                if isinstance(s, Polygon) and len(s.exterior.coords) >= 4:
+                    outs.append((np.asarray(s.exterior.coords)[:-1], h, 0, hash01(hash(key) & 0xFFFF + len(outs))))
+    log(f"buildings: {n_core} core + {len(outs) - n_core} merged mid")
+
+    # pack: per building count, height (dm), base elevation (dm), kind, seed; vertices as int16 deltas at 0.5 m
+    cnt = np.array([len(c) for c, *_ in outs], np.uint16)
+    hh = np.array([round(h * 10) for _, h, _, _ in outs], np.uint16)
+    kinds = np.array([k for *_, k, _ in outs], np.uint8)
+    seed = np.array([int(s * 255) for *_, s in outs], np.uint8)
+    allpts = np.concatenate([c for c, *_ in outs])
+    q = np.round(allpts * 2).astype(np.int32)
+    base = []
+    i = 0
+    for c in cnt:
+        e = terrain.at(allpts[i:i + c, 0], allpts[i:i + c, 1])
+        base.append(round(float(e.min()) * 10))
+        i += c
+    starts = np.concatenate([[0], np.cumsum(cnt)[:-1]])
+    d = np.diff(q, axis=0, prepend=q[:1] * 0)
+    d[starts] = q[starts]  # absolute first vertex, deltas after
+    assert np.abs(d).max() < 32767
+    size = write_pack("buildings.bin.gz", {"cnt": cnt, "h": hh, "base": np.array(base, np.int16), "kind": kinds, "seed": seed, "xz": d.astype(np.int16).ravel()},
+                      {"q": 0.5, "core": n_core})
+    stats["buildings"] = len(outs)
+    stats["buildings_osm"] = len(core) + sum(len(v) for v in mid.values())
+    return size, named
+
+
+# --- ground map ------------------------------------------------------------
+COL = {
+    "land": (236, 230, 216), "res": (231, 224, 208), "com": (228, 221, 210), "ind": (222, 218, 210), "campus": (232, 226, 210),
+    "park": (174, 210, 112), "grass": (188, 216, 128), "pitch": (150, 200, 110), "wood": (128, 176, 92), "scrub": (178, 190, 128),
+    "cemetery": (184, 206, 150), "rock": (214, 204, 182), "bare": (226, 216, 196), "paved": (220, 216, 208), "plaza": (244, 239, 228),
+    "water": (58, 160, 160), "pool": (90, 190, 200), "sea": (46, 148, 150),
+    "road": (250, 248, 242), "road_major": (255, 250, 236), "casing": (205, 198, 186), "foot": (246, 240, 226), "rail": (150, 140, 132),
+}
+AREA_ORDER = ["res", "com", "ind", "campus", "bare", "paved", "cemetery", "scrub", "grass", "wood", "park", "pitch", "rock", "plaza", "water", "pool"]
+
+
+def sea_polygon(osm):
+    """Sea = parts of the box on the water side of the coastline (OSM coastlines keep land on the left)."""
+    from shapely import LineString, box, polygonize, unary_union, Point
+    from shapely.ops import linemerge
+
+    bx = box(-EXT, -EXT, EXT, EXT)
+    lines = [LineString([to_xz(*p) for p in c]) for c in osm["coast"] if len(c) >= 2]
+    if not lines:
+        return None
+    merged = linemerge(unary_union(lines))
+    parts = list(polygonize(unary_union([merged.intersection(bx.buffer(50)), bx.exterior])).geoms)
+    sea = []
+    for poly in parts:
+        if not poly.intersects(bx):
+            continue
+        # find the coastline segment nearest an interior point; water lies to its right
+        pt = poly.representative_point()
+        best, side = 1e18, 0
+        for ln in getattr(merged, "geoms", [merged]):
+            d = ln.distance(pt)
+            if d < best:
+                s = ln.project(pt)
+                a = ln.interpolate(max(0, s - 1))
+                b = ln.interpolate(min(ln.length, s + 1))
+                cross = (b.x - a.x) * (pt.y - a.y) - (b.y - a.y) * (pt.x - a.x)
+                best, side = d, cross
+        # x east, z south: z points "down" in map view, so left/right flips relative to lat/lon
+        if side > 0:
+            sea.append(poly.intersection(bx))
+    return unary_union(sea) if sea else None
+
+
+def bake_ground(osm, stats):
+    from PIL import Image, ImageDraw
+    from shapely import Polygon
+
+    sea = sea_polygon(osm)
+    sizes = 0
+    for name, half, px, minor in (("ground_far.png", EXT, 4096, False), ("ground_core.png", 2048, 4096, True)):
+        s = px / (2 * half)
+        img = Image.new("RGB", (px, px), COL["land"])
+        dr = ImageDraw.Draw(img)
+
+        def P(lat, lon):
+            x, z = to_xz(lat, lon)
+            return ((x + half) * s, (z + half) * s)
+
+        def PX(x, z):
+            return ((x + half) * s, (z + half) * s)
+
+        if sea is not None:
+            for g in getattr(sea, "geoms", [sea]):
+                if isinstance(g, Polygon):
+                    dr.polygon([PX(x, z) for x, z in g.exterior.coords], fill=COL["sea"])
+        for cls in AREA_ORDER:
+            for c, rings, holes in osm["areas"]:
+                if c != cls:
+                    continue
+                for ring in rings:
+                    if len(ring) >= 3:
+                        dr.polygon([P(*p) for p in ring], fill=COL[cls])
+                for ring in holes:
+                    if len(ring) >= 3 and cls not in ("res", "com", "ind"):
+                        dr.polygon([P(*p) for p in ring], fill=COL["land"])
+        roads = sorted(osm["roads"], key=lambda r: ROAD_W[r[0]])
+        for pass_ in ("casing", "fill"):
+            for hw, coords, tunnel, bridge in roads:
+                if tunnel:
+                    continue
+                if not minor and hw not in MAJOR and hw not in ("tertiary", "residential", "unclassified", "living_street"):
+                    continue
+                w = ROAD_W[hw]
+                if hw in ("footway", "path", "steps", "cycleway", "track"):
+                    if pass_ == "fill":
+                        dr.line([P(*p) for p in coords], fill=COL["foot"], width=max(1, round(w * s)))
+                    continue
+                if pass_ == "casing":
+                    dr.line([P(*p) for p in coords], fill=COL["casing"], width=max(1, round((w + 2.5) * s)), joint="curve")
+                else:
+                    dr.line([P(*p) for p in coords], fill=COL["road_major"] if hw in MAJOR else COL["road"], width=max(1, round(w * s)), joint="curve")
+        for r in osm["rails"].values():
+            if not r["tunnel"]:
+                dr.line([P(*p) for p in r["coords"]], fill=COL["rail"], width=max(1, round(3 * s)))
+        q = img.quantize(colors=64, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+        q.save(OUT / name, optimize=True)
+        size = (OUT / name).stat().st_size
+        log(f"wrote {name}: {size / 1e6:.2f} MB ({px}px over {2 * half / 1000:.1f} km)")
+        sizes += size
+    stats["roads"] = len(osm["roads"])
+    return sizes, sea
+
+
+# --- trees -----------------------------------------------------------------
+def bake_trees(osm, terrain: Terrain, sea, stats, cap=180_000):
+    from shapely import Polygon, prepared, Point
+    from shapely import contains_xy
+
+    rng = np.random.default_rng(1821)
+    pts = []  # x, z, height, type(0 broadleaf,1 conifer/pine,2 cypress,3 olive/scrub)
+    for lat, lon, leaf, sp in osm["trees"]:
+        x, z = to_xz(lat, lon)
+        if max(abs(x), abs(z)) <= EXT:
+            typ = 1 if leaf == "needleleaved" or "Pinus" in sp else 2 if "Cupressus" in sp else 3 if "Olea" in sp else 0
+            pts.append((x, z, 7 + rng.random() * 5, typ))
+    n_osm = len(pts)
+    for coords in osm["tree_rows"]:
+        xz = np.array([to_xz(*p) for p in coords])
+        for a, b in zip(xz[:-1], xz[1:]):
+            L = float(np.hypot(*(b - a)))
+            for t in np.arange(0, L, 8.0) / max(L, 1e-6):
+                p = a + (b - a) * t
+                pts.append((p[0], p[1], 7 + rng.random() * 4, 0))
+    n_rows = len(pts) - n_osm
+    density = {"park": 1 / 110, "wood": 1 / 55, "scrub": 1 / 380, "cemetery": 1 / 160, "grass": 1 / 900, "campus": 1 / 900}
+    for cls, rings, holes in osm["areas"]:
+        dens = density.get(cls)
+        if not dens:
+            continue
+        for ring in rings:
+            if len(ring) < 3:
+                continue
+            poly = Polygon([to_xz(*p) for p in ring])
+            if not poly.is_valid:
+                poly = poly.buffer(0)
+            x0, z0, x1, z1 = poly.bounds
+            if x1 < -EXT or x0 > EXT or z1 < -EXT or z0 > EXT:
+                continue
+            d = max(abs(poly.centroid.x), abs(poly.centroid.y))
+            falloff = 1.0 if d < MID else 0.45  # thinner far away: fog hides them anyway
+            n = int(poly.area * dens * falloff)
+            if n == 0:
+                continue
+            cand = np.column_stack([rng.uniform(x0, x1, n * 3), rng.uniform(z0, z1, n * 3)])
+            cand = cand[contains_xy(poly, cand[:, 0], cand[:, 1])][:n]
+            typ = 1 if cls == "wood" else 3 if cls == "scrub" else 2 if cls == "cemetery" and rng.random() < 0.6 else 0
+            for x, z in cand:
+                t = typ if rng.random() > 0.25 else (1 if typ == 0 else 0)
+                h = (4 + rng.random() * 3) if t == 3 else (8 + rng.random() * 7)
+                pts.append((x, z, h, t))
+    arr = np.array(pts, np.float32)
+    arr = arr[(np.abs(arr[:, 0]) <= EXT) & (np.abs(arr[:, 1]) <= EXT)]
+    if sea is not None:
+        arr = arr[~contains_xy(sea, arr[:, 0], arr[:, 1])]
+    if len(arr) > cap:  # keep every OSM tree, thin the scatter
+        keep = np.concatenate([np.arange(min(n_osm + n_rows, len(arr))), rng.choice(np.arange(n_osm + n_rows, len(arr)), cap - (n_osm + n_rows), replace=False)])
+        arr = arr[np.sort(keep)]
+    # sort into 1 km cells so the client can build frustum-culled chunks
+    cell = ((arr[:, 1] + EXT) // 1024).astype(int) * 64 + ((arr[:, 0] + EXT) // 1024).astype(int)
+    arr = arr[np.argsort(cell, kind="stable")]
+    y = terrain.at(arr[:, 0], arr[:, 1])
+    size = write_pack("trees.bin.gz", {
+        "x": np.round(arr[:, 0] * 2).astype(np.int16), "z": np.round(arr[:, 1] * 2).astype(np.int16),
+        "y": np.round(y * 10).astype(np.int16), "h": np.round(arr[:, 2] * 10).astype(np.uint8), "t": arr[:, 3].astype(np.uint8)}, {"q": 0.5})
+    stats.update(trees=int(len(arr)), trees_osm=n_osm, trees_rows=n_rows)
+    log(f"trees: {len(arr)} ({n_osm} mapped, {n_rows} from tree rows, rest scattered in parks)")
+    return size
+
+
+# --- terrain file ----------------------------------------------------------
+def write_terrain(xs, h, sea):
+    from shapely import contains_xy
+
+    X, Z = np.meshgrid(xs, xs)
+    hh = h.copy()
+    if sea is not None:
+        m = contains_xy(sea, X.ravel(), Z.ravel()).reshape(X.shape)
+        hh[m] = np.minimum(hh[m], -1.5)
+    return write_pack("terrain.bin.gz", {"h": np.round(hh * 10).astype(np.int16)}, {"n": len(xs), "ext": EXT, "step": GRID})
+
+
+# --- metro / tram from GTFS + OSM -----------------------------------------
+LINES = {"M1": ("subway", "1", "#00a651"), "M2": ("subway", "2", "#e2231a"), "M3": ("subway", "3", "#0072bc"),
+         "T6": ("tram", "6", "#f39200"), "T7": ("tram", "7", "#f39200")}
+NAMES_EN = {}
+
+
+def gtfs_secs(s):
+    h, m, x = s.split(":")
+    return int(h) * 3600 + int(m) * 60 + int(x)
+
+
+def bake_metro(osm, terrain: Terrain, stats):
+    from scipy.sparse import csr_matrix
+    from scipy.sparse.csgraph import dijkstra
+
+    z = zipfile.ZipFile(fetch(GTFS_URL, "stasy_gtfs.zip"))
+    rd = lambda n: list(csv.DictReader(io.TextIOWrapper(z.open(n), "utf-8-sig")))
+    routes = {r["route_id"]: r["route_short_name"] for r in rd("routes.txt")}
+    stops = {s["stop_id"]: s for s in rd("stops.txt")}
+    cal = defaultdict(set)
+    for c in rd("calendar_dates.txt"):
+        if c["exception_type"] == "1":
+            cal[c["date"]].add(c["service_id"])
+    import datetime as dt
+
+    holidays = {"0815"}
+
+    def pick(weekday_set):
+        for d in sorted(cal):
+            day = dt.date(int(d[:4]), int(d[4:6]), int(d[6:]))
+            if day.weekday() in weekday_set and d[4:] not in holidays:
+                return d
+        return None
+
+    service_days = {"weekday": pick({2}), "saturday": pick({5}), "sunday": pick({6})}
+    log(f"gtfs service days: {service_days}")
+    trips = {t["trip_id"]: t for t in rd("trips.txt")}
+    times = defaultdict(list)
+    with z.open("stop_times.txt") as f:
+        for r in csv.DictReader(io.TextIOWrapper(f, "utf-8-sig")):
+            times[r["trip_id"]].append((int(r["stop_sequence"]), r["stop_id"], gtfs_secs(r["arrival_time"]), gtfs_secs(r["departure_time"])))
+
+    # rail graph per OSM line
+    rails = osm["rails"]
+    out_lines = []
+    for code, (route_type, ref, colour) in LINES.items():
+        rels = [r for r in osm["routes"] if (r["route"] == route_type or (route_type == "subway" and r["route"] in ("light_rail", "train"))) and r["ref"].lstrip("ΜMΤT ") == ref]
+        way_ids = {w for r in rels for w in r["ways"] if w in rails}
+        if not way_ids:  # fall back to every rail of that kind
+            kinds = {"subway", "light_rail", "rail"} if route_type == "subway" else {"tram"}
+            way_ids = {k for k, v in rails.items() if v["kind"] in kinds}
+        node_xy, edges = {}, []
+        for w in way_ids:
+            r = rails[w]
+            for (lat, lon), nid in zip(r["coords"], r["ids"]):
+                node_xy[nid] = (*to_xz(lat, lon), r["tunnel"])
+            for a, b in zip(r["ids"][:-1], r["ids"][1:]):
+                edges.append((a, b))
+        ids = list(node_xy)
+        idx = {n: i for i, n in enumerate(ids)}
+        P = np.array([node_xy[n][:2] for n in ids])
+        T = np.array([node_xy[n][2] for n in ids], bool)
+        ea = np.array([idx[a] for a, b in edges])
+        eb = np.array([idx[b] for a, b in edges])
+        w = np.hypot(*(P[ea] - P[eb]).T) + 1e-3
+        G = csr_matrix((np.concatenate([w, w]), (np.concatenate([ea, eb]), np.concatenate([eb, ea]))), shape=(len(ids), len(ids)))
+
+        # trip patterns for each service day
+        rid = [k for k, v in routes.items() if v == code]
+        services = {}
+        pattern_ids = {}
+        patterns = []
+        for day, date in service_days.items():
+            sids = cal.get(date, set())
+            per = defaultdict(list)
+            for tid, t in trips.items():
+                if t["route_id"] in rid and t["service_id"] in sids and tid in times:
+                    st = sorted(times[tid])
+                    seq = tuple(s for _, s, _, _ in st)
+                    per[seq].append([(a, d) for _, _, a, d in st])
+            day_out = []
+            for seq, runs in per.items():
+                if seq not in pattern_ids:
+                    pattern_ids[seq] = len(patterns)
+                    patterns.append(seq)
+                runs.sort()
+                t0 = np.array([r[0][1] for r in runs])
+                offs = np.median(np.array([[a - r[0][1] for a, _ in r] for r in runs]), axis=0)
+                dwell = np.median(np.array([[d - a for a, d in r] for r in runs]), axis=0)
+                day_out.append({"p": pattern_ids[seq], "start": t0.tolist(), "arr": offs.round().astype(int).tolist(), "dwell": dwell.round().astype(int).tolist()})
+            services[day] = day_out
+
+        # geometry for each pattern: chain stop-to-stop shortest paths
+        pat_out = []
+        for seq in patterns:
+            pts, s_at, tun = [], [], []
+            prev = None
+            snapped = []
+            for sid in seq:
+                s = stops[sid]
+                x, zz = to_xz(float(s["stop_lat"]), float(s["stop_lon"]))
+                if len(P):
+                    j = int(np.argmin(np.hypot(P[:, 0] - x, P[:, 1] - zz)))
+                    snapped.append((j, float(np.hypot(P[j, 0] - x, P[j, 1] - zz)), x, zz))
+                else:
+                    snapped.append((None, 1e9, x, zz))
+            for k, (j, dist, x, zz) in enumerate(snapped):
+                if k == 0:
+                    pts.append((x, zz) if j is None or dist > 300 else tuple(P[j]))
+                    tun.append(bool(T[j]) if j is not None else False)
+                    s_at.append(0.0)
+                    continue
+                pj = snapped[k - 1][0]
+                seg = None
+                if j is not None and pj is not None and dist < 300 and snapped[k - 1][1] < 300:
+                    dmat, pred = dijkstra(G, indices=pj, return_predecessors=True, limit=15000)
+                    if np.isfinite(dmat[j]):
+                        path = [j]
+                        while path[-1] != pj:
+                            path.append(pred[path[-1]])
+                        seg = path[::-1][1:]
+                if seg is None:
+                    seg_pts, seg_t = [(x, zz)], [False]
+                else:
+                    seg_pts, seg_t = [tuple(P[i]) for i in seg], [bool(T[i]) for i in seg]
+                for p, tt in zip(seg_pts, seg_t):
+                    pts.append(p)
+                    tun.append(tt)
+                L = 0.0
+                for a, b in zip(pts[:-1], pts[1:]):
+                    L += math.hypot(b[0] - a[0], b[1] - a[1])
+                s_at.append(L)
+            arr = np.array(pts)
+            y = terrain.at(arr[:, 0], arr[:, 1])
+            pat_out.append({
+                "stops": [stops[s]["stop_name"] for s in seq],
+                "s": [round(v, 1) for v in s_at],
+                "path": np.round(np.column_stack([arr, y]), 1).ravel().tolist(),
+                "tunnel": [1 if t else 0 for t in tun],
+            })
+        out_lines.append({"id": code, "colour": colour, "kind": route_type, "patterns": pat_out, "services": services})
+        log(f"{code}: {len(rels)} OSM relations, {len(way_ids)} ways, {len(patterns)} patterns, trips/day {sum(len(s['start']) for s in services['weekday'])}")
+    stats["metro_lines"] = len(out_lines)
+    return write_json("metro.json.gz", {"days": service_days, "lines": out_lines})
+
+
+# --- rails for drawing -----------------------------------------------------
+def bake_rails(osm):
+    lines = []
+    for r in osm["rails"].values():
+        xz = [to_xz(*p) for p in r["coords"]]
+        if all(max(abs(x), abs(z)) > EXT for x, z in xz):
+            continue
+        lines.append({"k": r["kind"][0], "t": 1 if r["tunnel"] else 0, "p": [round(v, 1) for xy in xz for v in xy]})
+    return write_json("rails.json.gz", lines)
+
+
+def bake_places(osm, named):
+    places = []
+    for p in osm["places"]:
+        x, z = to_xz(p["lat"], p["lon"])
+        if max(abs(x), abs(z)) <= MID and p["name"]:
+            places.append({"el": p["name"], "en": p["en"] or p["name"], "kind": p["kind"], "x": round(x), "z": round(z)})
+    return write_json("places.json.gz", {"places": places, "buildings": named[:400]})
+
+
+def main():
+    global T0
+    T0 = time.perf_counter()
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--pbf", help="use a local .osm.pbf instead of downloading the Greece extract")
+    args = ap.parse_args()
+    OUT.mkdir(parents=True, exist_ok=True)
+    stats: dict = {}
+    sizes = 0
+
+    xs, zs, h = bake_terrain()
+    terrain = Terrain(xs, zs, h)
+    log(f"terrain {h.shape}, {h.min():.0f}..{h.max():.0f} m")
+
+    pbf = Path(args.pbf) if args.pbf else fetch(PBF_URL, "greece-latest.osm.pbf")
+    osm = read_osm(pbf)
+    log("osm: " + ", ".join(f"{k} {len(v)}" for k, v in osm.items()))
+
+    s, sea = bake_ground(osm, stats)
+    sizes += s
+    sizes += write_terrain(xs, h, sea)
+    s, named = bake_buildings(osm, terrain, stats)
+    sizes += s
+    sizes += bake_trees(osm, terrain, sea, stats)
+    sizes += bake_rails(osm)
+    sizes += bake_metro(osm, terrain, stats)
+    sizes += bake_places(osm, named)
+
+    meta = {"center": CENTER, "ext": EXT, "mid": MID, "core": CORE, "grid": GRID, "ground": {"far": EXT, "core": 2048},
+            "acropolis": ACROPOLIS, "generated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "stats": stats,
+            "bytes": sizes}
+    (OUT / "meta.json").write_text(json.dumps(meta, indent=1))
+    log(f"total {sizes / 1e6:.2f} MB; stats {stats}")
+    if sizes > BUDGET_MB * 1e6:
+        sys.exit(f"over budget: {sizes / 1e6:.1f} MB > {BUDGET_MB} MB")
+
+
+if __name__ == "__main__":
+    main()
