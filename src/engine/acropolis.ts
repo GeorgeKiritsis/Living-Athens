@@ -51,7 +51,8 @@ export async function buildAcropolis(heightAt: (x: number, z: number) => number)
   group.add(rock);
 
   // ---- the monuments, at their real OSM heights (min_height lifts the parts that start above ground)
-  const mons = mergeGeometries(data.monuments.map((m) => prism(m.r, Y(m.g) + m.mh - (m.mh ? 0 : 0.6), Math.max(0.3, m.h - m.mh + (m.mh ? 0 : 0.6)))));
+  const onTop = data.monuments.filter((m) => Math.abs(m.g - rk.top) < 0.5 || m.h > 3); // low ruins on the slopes read as shards
+  const mons = mergeGeometries(onTop.map((m) => prism(m.r, Y(m.g) + m.mh - (m.mh ? 0 : 0.6), Math.max(0.3, m.h - m.mh + (m.mh ? 0 : 0.6)))));
   const marbleMat = new THREE.MeshStandardMaterial({ color: MARBLE, roughness: 0.7, emissive: '#ffbf6a', emissiveIntensity: 0 });
   const monuments = new THREE.Mesh(mons, marbleMat);
   monuments.castShadow = monuments.receiveShadow = true;
