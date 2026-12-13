@@ -73,7 +73,7 @@ export class Engine {
     this.camera = new THREE.PerspectiveCamera(30, 1, 10, 60000);
     this.controls = new OrbitControls(this.camera, canvas);
     Object.assign(this.controls, { enableDamping: true, dampingFactor: 0.07, rotateSpeed: 0.5, screenSpacePanning: false, minDistance: 80, maxDistance: 16000, maxPolarAngle: Math.PI / 2 - 0.1, zoomToCursor: true });
-    this.controls.addEventListener('start', () => { this.fly = null; this.spin = null; });
+    this.controls.addEventListener('start', () => { this.fly = null; this.spin = null; this.onUserMove?.(); });
 
     // sky: a vertical gradient, blue overhead to a pale horizon, deepening to navy at night
     this.skyCanvas.width = 2; this.skyCanvas.height = 512;
@@ -171,11 +171,12 @@ export class Engine {
     (this.stars.material as THREE.PointsMaterial).opacity = lit;
     this.stars.visible = lit > 0.01;
     if (this.bloom) { this.bloom.strength = 0.5 * lit; this.bloom.enabled = lit > 0.01; }
-    if (this.ao) this.ao.enabled = n < 0.6; // AO hardly reads at night; bloom takes its budget
+    if (this.ao) this.ao.enabled = n < 0.6 && (this.quality === 'auto' || this.quality === 'high'); // AO hardly reads at night
     this.renderer.shadowMap.needsUpdate = true;
   }
 
   sunDir = new THREE.Vector3(0.4, 0.7, 0.3);
+  onUserMove?: () => void;
 
   getView(): View {
     const c = this.controls, off = this.camera.position.clone().sub(c.target), sph = new THREE.Spherical().setFromVector3(off);
@@ -195,6 +196,27 @@ export class Engine {
     this.spin = orbit ? { left: Math.PI * 2 } : null;
   }
   stopOrbit() { this.spin = null; }
+  /** ambient mode: a slow endless turn around the view */
+  ambient = false;
+  quality: 'auto' | 'high' | 'medium' | 'low' | 'lightest' = 'auto';
+  setQuality(q: Engine['quality']) {
+    this.quality = q;
+    const pr = { auto: this.high ? 1.5 : 1, high: 1.75, medium: 1.1, low: 0.85, lightest: 0.65 }[q];
+    this.ratio = Math.min(devicePixelRatio, pr);
+    this.renderer.setPixelRatio(this.ratio);
+    this.composer?.setPixelRatio(this.ratio);
+    const heavy = q === 'auto' || q === 'high' || q === 'medium';
+    this.sun.castShadow = this.high && heavy;
+    if (this.ao) this.ao.enabled = heavy && q !== 'medium' && this.night < 0.6;
+    this.resize();
+    this.renderer.shadowMap.needsUpdate = true;
+  }
+  info() {
+    const gl = this.renderer.getContext(), ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const gpu = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : 'WebGL';
+    const c = this.renderer.domElement;
+    return `${gpu} · ${this.quality} · ${c.width}×${c.height} · ${Math.round(this.fps)} fps`;
+  }
 
   frame = () => {
     const now = performance.now(), dt = Math.min(0.1, (now - this.last) / 1000);
@@ -214,6 +236,10 @@ export class Engine {
       });
       if (t >= 1) this.fly = null;
     } else {
+      if (this.ambient && !this.spin) {
+        const v = this.getView();
+        this.setView({ ...v, azimuth: v.azimuth + 0.025 * dt });
+      }
       if (this.spin) {
         // one full turn in about 48 s, easing in and out
         const step = (Math.PI * 2 / 48) * dt * Math.min(1, this.spin.left / 0.6, (Math.PI * 2 - this.spin.left + 0.15) / 0.6);

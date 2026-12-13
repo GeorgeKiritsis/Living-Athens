@@ -130,7 +130,7 @@ export async function loadProps() {
     count: n,
     tick(cam: THREE.Camera, target: THREE.Vector3, lamps: number) {
       // small things only near the camera's focus
-      group.visible = cam.position.distanceTo(target) < RANGE;
+      group.visible = group.userData.enabled !== false && cam.position.distanceTo(target) < RANGE;
       glowMat.emissiveIntensity = lamps * 2.2;
     },
   };
