@@ -11,10 +11,10 @@ interface Step {
   go(ctx: { app: App; engine: Engine; fleet: Fleet }): boolean | void;
 }
 
-const pickVehicle = (fleet: Fleet, kinds: string[], near: [number, number], above = true) => {
+const pickVehicle = (fleet: Fleet, kinds: string[], near: [number, number], above = true, maxY = Infinity) => {
   let best: string | null = null, bd = Infinity;
   for (const v of fleet.shown.values()) {
-    if (!kinds.includes(v.kind) || (above && v.props.underground)) continue;
+    if (!kinds.includes(v.kind) || (above && v.props.underground) || v.pos.y > maxY) continue;
     const d = Math.hypot(v.pos.x - near[0], v.pos.z - near[1]);
     if (d < bd) { bd = d; best = v.id; }
   }
@@ -62,8 +62,8 @@ const STEPS: Step[] = [
     body: ['Aircraft come from ADS-B receivers run by volunteers. Height is to scale, so arrivals into Athens International pass high over the city.',
       'Τα αεροσκάφη προέρχονται από δέκτες ADS-B εθελοντών. Το ύψος είναι σε κλίμακα, οπότε οι αφίξεις για το Ελ. Βενιζέλος περνούν ψηλά πάνω από την πόλη.'],
     go: ({ app, fleet }) => {
-      // only planes over the map; the step is skipped when none is overhead
-      const id = pickVehicle(fleet, ['aircraft'], [0, 0], false);
+      // only low planes over the map (cruising jets at 11 km are all sky); skipped when none is around
+      const id = pickVehicle(fleet, ['aircraft'], [0, 0], false, 3500);
       if (!id) return false;
       const v = fleet.shown.get(id)!;
       app.select({ kind: 'aircraft', id, shown: v, entity: v.entity });
