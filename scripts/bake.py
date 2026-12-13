@@ -172,7 +172,68 @@ def bake_terrain(osm):
             d2 = (X - px) ** 2 + (Z - pz) ** 2
             dtm += (ele - cur) * np.exp(-d2 / (2 * 55.0 ** 2))
             log(f"peak {name or '?'}: {cur:.0f} → {ele:.0f} m")
+    global PLATEAU
+    PLATEAU = acropolis_plateau(osm, Terrain(xs, zs, dtm.astype(np.float32)))
+    dtm = sculpt(X, Z, dtm, PLATEAU)
     return xs, zs, dtm.astype(np.float32)
+
+
+PLATEAU = None
+TERRAIN = None
+
+
+def acropolis_plateau(osm, terrain):
+    """The Acropolis plateau: concave hull of what stands on the summit (monuments and the fortification walls)."""
+    from shapely import MultiPoint, Polygon, concave_hull
+
+    pts = []
+    for f in osm["rock"]:
+        for r in f["rings"]:
+            pts += [to_xz(*p) for p in r]
+    wx0, wz1 = to_xz(ROCK[0], ROCK[1])
+    wx1, wz0 = to_xz(ROCK[2], ROCK[3])
+    for coords in osm["walls"]:
+        pts += [p for p in (to_xz(*c) for c in coords) if wx0 <= p[0] <= wx1 and wz0 <= p[1] <= wz1]
+    if not pts:
+        return None
+    a = np.array(pts)
+    h = terrain.at(a[:, 0], a[:, 1])
+    top_pts = a[h >= ROCK_TOP_MIN - 4]
+    hull = concave_hull(MultiPoint(top_pts), ratio=0.5).buffer(4, join_style=1)
+    hull = hull.buffer(10, join_style=1).buffer(-10, join_style=1).simplify(1.0)
+    if hull.geom_type != "Polygon":
+        hull = max(getattr(hull, "geoms", [hull]), key=lambda g: g.area)
+    inside = terrain.at(*np.array(hull.exterior.coords).T)
+    top = float(np.clip(np.percentile(terrain.at(top_pts[:, 0], top_pts[:, 1]), 85), 148, 158))
+    log(f"acropolis plateau {hull.area:.0f} m², top {top:.0f} m (edge ground {inside.min():.0f}..{inside.max():.0f})")
+    return {"poly": hull, "top": top}
+
+
+def sculpt(X, Z, H, plat):
+    """Carve the rock into the terrain: a level plateau, sheer cliffs, then a talus slope easing into the ground."""
+    if plat is None:
+        return H
+    import shapely
+
+    poly, top = plat["poly"], plat["top"]
+    x0, z0, x1, z1 = poly.bounds
+    m = (X > x0 - 140) & (X < x1 + 140) & (Z > z0 - 140) & (Z < z1 + 140)
+    if not m.any():
+        return H
+    px, pz = X[m], Z[m]
+    pts = shapely.points(px, pz)
+    d = shapely.distance(pts, poly.exterior)
+    d = np.where(shapely.contains(poly, pts), -d, d)
+    noise = np.sin(px * 0.11 + np.cos(pz * 0.07) * 2.3) * np.cos(pz * 0.13 - px * 0.05) * 3.0
+    dd = np.maximum(0, d + noise * 0.8)
+    # ~26 m of cliff in the first 12 m, then a 35% talus slope
+    drop = 26 * (1 - np.exp(-dd / 5.0)) + 0.35 * dd
+    target = top - drop + np.where(d > 0, noise * np.exp(-dd / 20), 0)
+    h = H[m]
+    out = np.where(d <= 0, top, np.maximum(h, target))
+    H = H.copy()
+    H[m] = out
+    return H
 
 
 def natural_mask(osm, n):
@@ -192,13 +253,22 @@ class Terrain:
     def __init__(self, xs, zs, h):
         self.x0, self.dx, self.h = xs[0], xs[1] - xs[0], h
         self.n = len(xs)
+        self.fine = None  # (x0, dx, grid) over the centre, once built
 
     def at(self, x, z):
         from scipy import ndimage
 
-        x = np.asarray(x, np.float64)
-        z = np.asarray(z, np.float64)
-        return ndimage.map_coordinates(self.h, [(z - self.x0) / self.dx, (x - self.x0) / self.dx], order=1, mode="nearest")
+        x0 = np.asarray(x, np.float64)
+        shape = x0.shape
+        x = x0.ravel()
+        z = np.asarray(z, np.float64).ravel()
+        out = ndimage.map_coordinates(self.h, [(z - self.x0) / self.dx, (x - self.x0) / self.dx], order=1, mode="nearest").astype(np.float64)
+        if self.fine is not None:
+            fx0, fdx, fh = self.fine
+            ins = (np.abs(x) < -fx0 - fdx) & (np.abs(z) < -fx0 - fdx)
+            if ins.any():
+                out[ins] = ndimage.map_coordinates(fh, [(z[ins] - fx0) / fdx, (x[ins] - fx0) / fdx], order=1, mode="nearest")
+        return out.reshape(shape)
 
 
 # --- OSM -------------------------------------------------------------------
@@ -674,32 +744,15 @@ def bake_monuments(osm, terrain: Terrain):
     if not monuments:
         log("monuments: none found on the rock")
         return write_json("acropolis.json.gz", {"monuments": [], "rock": None})
-    # The DEM rounds the rock into a hill; give the plateau its cliffs back: the hull of the monuments on top
-    # becomes a pedestal, and those monuments sit on its level top.
-    top_polys = [Polygon(list(zip(m["r"][0::2], m["r"][1::2]))) for m in monuments if m["g"] >= ROCK_TOP_MIN]
-    # the plateau's real edge is its fortification walls: a concave hull of the walls and the monuments on top
-    from shapely import MultiPoint, concave_hull
-    pts = [pt for poly in top_polys for pt in poly.exterior.coords]
-    wx0, wz1 = to_xz(ROCK[0], ROCK[1])
-    wx1, wz0 = to_xz(ROCK[2], ROCK[3])
-    for coords in osm["walls"]:
-        for lat, lon in coords:
-            x, z = to_xz(lat, lon)
-            if wx0 <= x <= wx1 and wz0 <= z <= wz1 and float(terrain.at(np.array([x]), np.array([z]))[0]) >= ROCK_TOP_MIN - 14:
-                pts.append((x, z))
-    hull = concave_hull(MultiPoint(pts), ratio=0.55).buffer(5, join_style=1)
-    hull = hull.buffer(8, join_style=1).buffer(-8, join_style=1).simplify(1.0)  # round off the hull's sharp notches
-    if hull.geom_type != "Polygon":
-        hull = max(getattr(hull, "geoms", [hull]), key=lambda g: g.area)
-    rock_top = max(m["g"] for m in monuments) + 3
-    hx, hz = np.array(hull.exterior.coords).T
-    rock_base = float(terrain.at(hx, hz).min()) - 2
-    hp = prep(hull)
+    # monuments standing on the plateau sit on its level top; the rest (Odeon, theatre) on the carved slopes
+    hp = prep(PLATEAU["poly"].buffer(2)) if PLATEAU else None
+    rock_top = PLATEAU["top"] if PLATEAU else max(m["g"] for m in monuments)
     for m in monuments:
-        if m["g"] >= ROCK_TOP_MIN or hp.contains(Point(m["r"][0], m["r"][1])):
+        if hp is not None and hp.contains(Point(m["r"][0], m["r"][1])):
             m["g"] = round(rock_top, 2)
-    rock = {"r": ring(hull, 1.5), "top": round(rock_top, 1), "base": round(rock_base, 1)}
-    log(f"monuments: {len(monuments)}, rock pedestal {hull.area:.0f} m², {rock_base:.0f}..{rock_top:.0f} m")
+    hull = PLATEAU["poly"] if PLATEAU else None
+    rock = {"r": ring(hull, 1.0), "top": round(rock_top, 1), "base": round(rock_top - 30, 1)} if hull is not None else None
+    log(f"monuments: {len(monuments)} on the plateau at {rock_top:.0f} m")
     return write_json("acropolis.json.gz", {"monuments": monuments, "rock": rock})
 
 
@@ -808,6 +861,11 @@ def bake_ground(osm, stats, terrain=None):
             k = np.clip((hgt - 236 + rough * 14) / 14, 0, 1) * np.clip((190 - np.hypot(GX - lx, GZ - lz)) / 60, 0, 1)
             rock = Image.fromarray((k * 255).astype(np.uint8)).resize((round(600 * s), round(600 * s)), Image.BILINEAR)
             img.paste(Image.new("RGB", rock.size, (214, 206, 186)), (round((lx - 300 + half) * s), round((lz - 300 + half) * s)), rock)
+        if minor and PLATEAU:
+            from shapely import Polygon as SPoly
+            for buf, colr in ((24, (190, 174, 144)), (9, (176, 160, 130)), (0, (226, 216, 194))):
+                g = PLATEAU["poly"].buffer(buf, join_style=1) if buf else PLATEAU["poly"]
+                dr.polygon([PX(x, z) for x, z in g.exterior.coords], fill=colr)
         if minor:
             # squares and their furniture of the ground: footpaths, marble steps, low walls, fountain basins
             for coords in osm["footways"]:
@@ -882,6 +940,9 @@ def bake_trees(osm, terrain: Terrain, sea, stats, cap=180_000):
                 pts.append((x, z, h, t))
     arr = np.array(pts, np.float32)
     arr = arr[(np.abs(arr[:, 0]) <= EXT) & (np.abs(arr[:, 1]) <= EXT)]
+    if PLATEAU:
+        from shapely import contains_xy
+        arr = arr[~contains_xy(PLATEAU["poly"].buffer(14), arr[:, 0], arr[:, 1])]
     # Lycabettus' crest is bare limestone: no trees above ~225 m within 260 m of the summit
     lx, lz = to_xz(*LYCABETTUS)
     ty = terrain.at(arr[:, 0], arr[:, 1])
@@ -921,6 +982,11 @@ def write_terrain(xs, h, sea):
     fx = (np.linspace(-half, half, n) + EXT) / GRID
     FX, FZ = np.meshgrid(fx, fx)
     fine = ndimage.map_coordinates(hh, [FZ, FX], order=3, mode="nearest")
+    gx = np.linspace(-half, half, n)
+    GX, GZ = np.meshgrid(gx, gx)
+    fine = sculpt(GX, GZ, fine, PLATEAU)  # the cliffs again, at 5 m they stay sharp
+    if TERRAIN is not None:
+        TERRAIN.fine = (-half, step, fine.astype(np.float32))
     return size + write_pack("terrain_core.bin.gz", {"h": np.round(fine * 10).astype(np.int16)}, {"n": n, "ext": half, "step": step})
 
 
@@ -1151,8 +1217,9 @@ def main():
         pk.write_bytes(pickle.dumps(osm, protocol=5))
     log("osm: " + ", ".join(f"{k} {len(v)}" for k, v in osm.items()))
 
+    global TERRAIN
     xs, zs, h = bake_terrain(osm)
-    terrain = Terrain(xs, zs, h)
+    terrain = TERRAIN = Terrain(xs, zs, h)
     log(f"terrain {h.shape}, {h.min():.0f}..{h.max():.0f} m")
 
     s, sea = bake_ground(osm, stats, terrain)
