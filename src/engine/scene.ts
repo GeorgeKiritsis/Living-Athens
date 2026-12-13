@@ -95,6 +95,8 @@ export class Engine {
 
     if (this.high) {
       const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, stencilBuffer: true });
+      rt.depthTexture = new THREE.DepthTexture(1, 1, THREE.UnsignedInt248Type);
+      rt.depthTexture.format = THREE.DepthStencilFormat;
       this.composer = new EffectComposer(this.renderer, rt);
       this.composer.addPass(new RenderPass(this.scene, this.camera));
       this.ao = new GTAOPass(this.scene, this.camera, 1, 1);
@@ -256,11 +258,14 @@ export class Engine {
       r.setRenderTarget(this.underRT);
       r.setClearColor(0x000000, 0);
       r.clear();
-      if (this.xray > 0) r.render(this.underground, this.camera);
+      if (this.xray > 0 && shared.uSceneDepth.value) r.render(this.underground, this.camera);
       r.setRenderTarget(null);
       r.setClearColor(prevC, prev);
       this.frost!.uniforms.uAmount.value = this.xray;
+      const target = this.composer.readBuffer; // the main RenderPass draws here this frame
       this.composer.render();
+      shared.uSceneDepth.value = target.depthTexture;
+      shared.uDepthRes.value.set(this.underRT.width, this.underRT.height); // sampled from the smaller underground target
     }
     else {
       this.renderer.render(this.scene, this.camera);

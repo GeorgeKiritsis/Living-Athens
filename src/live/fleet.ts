@@ -10,6 +10,7 @@ import { routeShape } from '../adapters/buses.ts';
 import { toX, toZ } from '../engine/geo.ts';
 import { busGeometry, trainGeometry, Batch } from './models.ts';
 import { PlanePool } from './aircraft-model.ts';
+import { occludedByScene } from '../engine/uniforms.ts';
 import { trainsAt, pointAt, type MetroData } from './metro-sim.ts';
 
 const EXT = 10240;
@@ -48,6 +49,7 @@ export class Fleet {
     for (const b of [this.bus, this.trolley, this.metro, this.tram]) this.group.add(b.mesh);
     // underground trains live in their own layer, seen through the frosted ground (engine.underground)
     this.underground.add(this.ghost.mesh);
+    occludedByScene(this.ghost.mesh.material as THREE.Material);
   }
 
   setMetro(d: MetroData) { this.metroData = d; }
