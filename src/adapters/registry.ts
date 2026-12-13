@@ -1,14 +1,13 @@
 import type { Adapter, AdapterContext, Normalized } from './types.ts';
 import weather from './weather.ts';
 import radar from './radar.ts';
-import quakes from './quakes.ts';
 import metro from './metro.ts';
 import aircraft from './aircraft.ts';
 import buses from './buses.ts';
 import fires from './fires.ts';
 
 /** Every data source. Order is the order in the layer panel. */
-export const ADAPTERS: Adapter[] = [aircraft, metro, buses, weather, radar, quakes, fires];
+export const ADAPTERS: Adapter[] = [aircraft, metro, buses, weather, radar, fires];
 
 export type Status = 'loading' | 'live' | 'scheduled' | 'offline' | 'paused';
 

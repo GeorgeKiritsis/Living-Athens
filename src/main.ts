@@ -16,7 +16,7 @@ import { metroData } from './adapters/metro.ts';
 import { Fleet } from './live/fleet.ts';
 import { buildTunnels } from './live/tunnels.ts';
 import { WeatherFx } from './live/weather-fx.ts';
-import { Hazards } from './live/hazards.ts';
+import { Hazards } from './live/fires.ts';
 import { App } from './ui/app.ts';
 import { shared } from './engine/uniforms.ts';
 
@@ -53,7 +53,6 @@ async function boot() {
   metroData(ctx).then((d) => { fleet.setMetro(d); engine.underground.add(buildTunnels(d, heightAt)); }).catch((e) => console.warn('metro data', e));
 
   const ui = new App(engine, registry, fleet, hazards, heightAt, [acropolis, olympieion, marks.group, fx.group]);
-  let firstQuakes = true;
   registry.on((s) => {
     const d = s.data;
     if (s.status === 'offline' || !d) return;
@@ -69,8 +68,7 @@ async function boot() {
       const r = d.raster[0];
       fx.setRadar(r.url, r.bbox, (x, z) => [toLat(z), toLon(x)]).catch((e) => console.info('radar image', e.message));
     }
-    if (id === 'quakes') { hazards.setQuakes(d.entities ?? [], firstQuakes); firstQuakes = false; ui.inset.setData(hazards.quakes, hazards.fires); }
-    if (id === 'fires') { hazards.setFires(d.entities ?? []); ui.inset.setData(hazards.quakes, hazards.fires); }
+    if (id === 'fires') hazards.setFires(d.entities ?? []);
   });
   registry.start();
 
@@ -86,7 +84,7 @@ async function boot() {
   engine.onTick((dt) => {
     fleet.tick(engine.camera);
     fx.tick(dt, engine.controls.target, engine.sun.color);
-    hazards.tick(dt, engine.camera);
+    hazards.tick();
     ui.tick();
     document.body.classList.toggle('night', engine.night > 0.5);
     bld.setNight(shared.uLamps.value, engine.camera.position.distanceTo(engine.controls.target));

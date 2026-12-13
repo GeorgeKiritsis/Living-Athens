@@ -15,8 +15,6 @@ either because there is no CORS header or because it needs a secret key.
 | Weather | Open-Meteo | `https://api.open-meteo.com/v1/forecast?latitude=37.975&longitude=23.735&current=…` | none | `*` | Browser | `X-RateLimit-Limit: 600`/min; poll every 10 min | CC BY 4.0 |
 | Sun & moon | computed locally | n/a | — | — | — | ephemeris adapted from Living Boston | MIT |
 | Rain radar | RainViewer | `https://api.rainviewer.com/public/weather-maps.json` + `tilecache.rainviewer.com/v2/radar/{path}/256/{z}/{x}/{y}/2/1_1.png` | none | `*` (JSON and tiles) | Browser | free API v2; attribution required | RainViewer terms |
-| Earthquakes | EMSC seismicportal | `https://www.seismicportal.eu/fdsnws/event/1/query?format=json&minlat=34&maxlat=42&minlon=19&maxlon=30&start=…` | none | `*` | Browser | GeoJSON | EMSC, CC BY 4.0 |
-| Earthquakes (Greek) | NOA Geodynamic Institute | `https://eida.gein.noa.gr/fdsnws/event/1/query?format=text&starttime=…` | none | `*` | Browser | needs `starttime`; without it the server answers 400. Pipe-delimited text | NOA-GI, credit required |
 | Fires | NASA FIRMS | `https://firms.modaps.eosdis.nasa.gov/api/area/csv/{MAP_KEY}/VIIRS_SNPP_NRT/{bbox}/1` | free `MAP_KEY` | **none** | Worker `/firms` (key is a Worker secret) | about 5000 transactions per 10 min; poll every 15 min | NASA open data |
 
 ## Tested and not used in v1
@@ -29,6 +27,7 @@ either because there is no CORS header or because it needs a secret key.
 | HNMS EDR `edrapi.hnms.gr` | up, but 401 without `X-API-Key`; no CORS | needs a key; Open-Meteo is enough for v1 |
 | OASA GTFS 2016 (`mdb-1228`) | M1–M3 but no tram, empty `shapes.txt`, expired 2017 | superseded by the STASY feed above |
 | nextbike GBFS (`nextbike_gu/gv/gx/gy`) | 200, `ACAO *`, CC0 | coastal municipalities only, outside our extent |
+| EMSC / NOA earthquakes (FDSN) | 200, `ACAO *` | removed from the map at the author's request |
 | data.gov.gr road traffic Attica | 404 | API moved or needs a token; no keyless live traffic found |
 
 ## Bake-time sources
@@ -47,7 +46,5 @@ curl $O 'https://telematics.oasa.gr/api/?act=webGetLines'                    # a
 curl $O 'https://telematics.oasa.gr/api/?act=getBusLocation&p1=3922'         # none
 curl $O 'https://api.open-meteo.com/v1/forecast?latitude=37.975&longitude=23.735&current=temperature_2m'
 curl $O 'https://api.rainviewer.com/public/weather-maps.json'
-curl $O 'https://www.seismicportal.eu/fdsnws/event/1/query?format=json&limit=5'
-curl $O 'https://eida.gein.noa.gr/fdsnws/event/1/query?format=text&starttime=2026-12-12'
 ```
 Or run `npm run probe <adapter>` for any adapter.

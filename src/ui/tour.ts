@@ -78,12 +78,6 @@ const STEPS: Step[] = [
     go: ({ app, engine }) => { app.select(null); engine.flyTo(VIEWS.lycabettus, 3200, true); },
   },
   {
-    title: ['Earthquakes', 'Σεισμοί'],
-    body: ['Greece shakes every day. The map in the corner shows the last 24 hours from EMSC and the National Observatory of Athens; a strong nearby quake shakes the model too.',
-      'Η Ελλάδα σείεται κάθε μέρα. Ο χάρτης στη γωνία δείχνει τις τελευταίες 24 ώρες από το EMSC και το Αστεροσκοπείο Αθηνών· ένας ισχυρός κοντινός σεισμός κουνάει και το μοντέλο.'],
-    go: ({ app }) => { app.inset.el.classList.add('flash'); setTimeout(() => app.inset.el.classList.remove('flash'), 2400); },
-  },
-  {
     title: ['Day into night', 'Από μέρα σε νύχτα'],
     body: ['Here the clock runs fast. As the sun sets behind Aigaleo, windows light up across the city.',
       'Εδώ το ρολόι τρέχει γρήγορα. Καθώς ο ήλιος δύει πίσω από το Αιγάλεω, τα παράθυρα ανάβουν σε όλη την πόλη.'],

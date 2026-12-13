@@ -1,12 +1,12 @@
 # Living Athens
 
 A 3D miniature of central Athens that moves with live open data: planes overhead, buses and trolleys on their routes,
-metro and tram trains on the timetable, real sun and weather, rain from radar, earthquakes across Greece and fires in Attica.
+metro and tram trains on the timetable, real sun and weather, rain from radar and fires in Attica.
 
 Inspired by [Living Boston](https://github.com/RealMithrandir/living-boston) by Philip Anderson and [Living DC](https://living-dc.fly.dev).
 
 - **Scene:** about 161k OpenStreetMap buildings within 5 km of Syntagma (about 30k at full detail in the centre, the rest merged into blocks), 180k trees and terrain from Copernicus GLO-30. The Acropolis is modelled by hand. Everything is baked into about 7 MB of static files.
-- **Live layers:** aircraft (adsb.lol), OASA buses and trolleys, scheduled metro and tram (STASY GTFS), weather (Open-Meteo), rain radar (RainViewer), earthquakes (EMSC/NOA) and fires (NASA FIRMS).
+- **Live layers:** aircraft (adsb.lol), OASA buses and trolleys, scheduled metro and tram (STASY GTFS), weather (Open-Meteo), rain radar (RainViewer) and fires (NASA FIRMS).
 - **Stack:** Vite, TypeScript and three.js, with no map library. The site is static on GitHub Pages, plus one tiny Cloudflare Worker that proxies the three feeds browsers can't call directly.
 
 See [DATA_SOURCES.md](DATA_SOURCES.md) for every feed: what was tested, CORS, limits. See [DATA_LICENSES.md](DATA_LICENSES.md) for attribution.
@@ -35,8 +35,8 @@ scripts/probe.ts         npm run probe <adapter|all>: hit one live feed from Nod
 public/data/             baked assets (committed, about 7 MB)
 src/engine/              renderer, sky/sun, terrain, buildings, trees, Acropolis
 src/adapters/            one file per data source + registry.ts
-src/live/                vehicles (instancing, interpolation), metro timetable, weather, quakes/fires
-src/ui/                  toolbar, layers, inspect card, tour, inset map, labels, EN/EL strings
+src/live/                vehicles (instancing, interpolation), metro timetable and tunnels, weather, fires
+src/ui/                  toolbar, layers, inspect card, tour, labels, EN/EL strings
 worker/                  Cloudflare Worker proxy (adsb.lol, OASA, FIRMS)
 tests/e2e.spec.ts        Playwright checks
 ```
@@ -59,7 +59,7 @@ npm run bake             # = uv run scripts/bake.py
 ```
 
 What the bake does:
-- On first run it downloads the Geofabrik Greece extract (about 330 MB), two Copernicus DEM tiles, the STASY GTFS feed and the Natural Earth land layer into `.cache/`.
+- On first run it downloads the Geofabrik Greece extract (about 330 MB), two Copernicus DEM tiles, and the STASY GTFS feed into `.cache/`.
 - The full bake takes about 90 s on a laptop and peaks well under 4 GB of RAM. Reruns take about 20 s, because the parsed OSM data is cached.
 - The bake fails if the output grows past 15 MB.
 

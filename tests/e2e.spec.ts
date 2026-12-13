@@ -51,11 +51,11 @@ test('layers panel, inspect and tour', async ({ page }) => {
   await page.goto('/?view=syntagma&hour=13');
   await ready(page);
   await page.click('[data-act="layers"]');
-  await expect(page.locator('.drawer.layers li')).toHaveCount(7);
+  await expect(page.locator('.drawer.layers li')).toHaveCount(6);
   await page.screenshot({ path: 'screenshots/e2e-layers.png' });
   // badges show the status of every layer
   const badges = await page.locator('.drawer.layers .badge').allTextContents();
-  expect(badges.length).toBe(7);
+  expect(badges.length).toBe(6);
   await page.click('[data-act="layers"]');
   // inspect the nearest metro/tram train through the app API (instanced meshes are hard to click blindly)
   const picked = await page.evaluate(() => {

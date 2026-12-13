@@ -19,8 +19,6 @@ const S = {
   follow: { en: 'Follow', el: 'Ακολούθησε' },
   stopFollow: { en: 'Stop following', el: 'Σταμάτα' },
   close: { en: 'Close', el: 'Κλείσιμο' },
-  quakes24: { en: 'Earthquakes, last 24 h', el: 'Σεισμοί, τελευταίες 24 ώρες' },
-  noQuakes: { en: 'No earthquakes reported', el: 'Δεν αναφέρθηκαν σεισμοί' },
   back: { en: 'Back', el: 'Πίσω' },
   next: { en: 'Next', el: 'Επόμενο' },
   finish: { en: 'Finish', el: 'Τέλος' },
@@ -64,7 +62,6 @@ const S = {
   trolleyK: { en: 'Trolley', el: 'Τρόλεϊ' },
   metroK: { en: 'Metro', el: 'Μετρό' },
   tramK: { en: 'Tram', el: 'Τραμ' },
-  quakeK: { en: 'Earthquake', el: 'Σεισμός' },
   fireK: { en: 'Fire hotspot', el: 'Εστία φωτιάς' },
   landmarkK: { en: 'Landmark', el: 'Μνημείο' },
 } satisfies Record<string, Record<Lang, string>>;

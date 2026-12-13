@@ -1,6 +1,6 @@
 /** Common shape for every live (or scheduled) data source. Adding a source = one file here + one line in registry.ts. */
 
-export type EntityKind = 'aircraft' | 'bus' | 'trolley' | 'metro' | 'tram' | 'quake' | 'fire';
+export type EntityKind = 'aircraft' | 'bus' | 'trolley' | 'metro' | 'tram' | 'fire';
 
 export interface Entity {
   id: string;
