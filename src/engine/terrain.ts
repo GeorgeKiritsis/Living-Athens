@@ -76,15 +76,15 @@ export class Terrain {
     mat.onBeforeCompile = (sh) => {
       sh.uniforms.uAcro = shared.uAcro; sh.uniforms.uAcroGlow = shared.uAcroGlow;
       sh.vertexShader = sh.vertexShader
-        .replace('#include <common>', '#include <common>\nvarying vec2 vXZ; varying float vY; varying vec3 vWP;')
-        .replace('#include <project_vertex>', '#include <project_vertex>\nvWP = (modelMatrix * vec4(transformed, 1.0)).xyz; vXZ = vWP.xz; vY = vWP.y;');
+        .replace('#include <common>', '#include <common>\nvarying vec2 vXZ; varying float vY; varying vec3 vWP; varying vec3 vWN;')
+        .replace('#include <project_vertex>', '#include <project_vertex>\nvWP = (modelMatrix * vec4(transformed, 1.0)).xyz; vXZ = vWP.xz; vY = vWP.y; vWN = normalize(mat3(modelMatrix) * objectNormal);');
       sh.fragmentShader = sh.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying vec2 vXZ; varying float vY; varying vec3 vWP; uniform vec4 uAcro; uniform float uAcroGlow;')
+        .replace('#include <common>', '#include <common>\nvarying vec2 vXZ; varying float vY; varying vec3 vWP; varying vec3 vWN; uniform vec4 uAcro; uniform float uAcroGlow;')
         // on the Acropolis rock the map texture (paths, stretched pixels on the cliffs) gives way to plain stone
         .replace('#include <map_fragment>', `#include <map_fragment>
           {
             float ad0 = length(vXZ - uAcro.xy);
-            vec3 wn = normalize(cross(dFdx(vWP), dFdy(vWP)));
+            vec3 wn = normalize(vWN);
             float steep = 1.0 - abs(wn.y);
             // stone only on the plateau and the cliff faces; the gentler slopes keep the map (trees, paths, grass)
             float near = smoothstep(uAcro.z + 120.0, uAcro.z + 60.0, ad0);
@@ -103,9 +103,9 @@ export class Terrain {
         .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
           float ad = length(vXZ - uAcro.xy);
           float band = smoothstep(uAcro.z + 110.0, uAcro.z + 20.0, ad) * smoothstep(uAcro.w - 95.0, uAcro.w - 20.0, vY);
-          vec3 wnG = normalize(cross(dFdx(vWP), dFdy(vWP)));
-          float rockG = mix(0.18, 1.0, smoothstep(0.22, 0.5, 1.0 - abs(wnG.y)));
-          totalEmissiveRadiance += vec3(1.0, 0.66, 0.32) * diffuseColor.rgb * band * rockG * uAcroGlow * mix(0.4, 0.75, smoothstep(uAcro.w - 50.0, uAcro.w - 6.0, vY)) * (1.0 - 0.2 * smoothstep(uAcro.w - 3.0, uAcro.w - 0.5, vY)) * mix(1.0, 2.4, smoothstep(uAcro.w - 3.0, uAcro.w - 0.5, vY) * (1.0 - smoothstep(0.1, 0.3, 1.0 - abs(wnG.y))));`)
+          vec3 wnG = normalize(vWN);
+          float rockG = mix(0.25, 1.0, smoothstep(0.1, 0.6, 1.0 - abs(wnG.y)));
+          totalEmissiveRadiance += vec3(1.0, 0.66, 0.32) * diffuseColor.rgb * band * rockG * uAcroGlow * mix(0.4, 0.75, smoothstep(uAcro.w - 50.0, uAcro.w - 6.0, vY)) + diffuseColor.rgb * vec3(1.0, 0.66, 0.32) * uAcroGlow * 0.28 * smoothstep(uAcro.z + 20.0, uAcro.z - 10.0, ad) * smoothstep(uAcro.w - 2.5, uAcro.w - 0.5, vY);`)
         // the map fades into the haze at its edge instead of stopping in mid-air
         .replace('#include <fog_fragment>', `#include <fog_fragment>
           #ifdef USE_FOG
