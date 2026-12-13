@@ -49,7 +49,7 @@ export class Batch {
   private e = new THREE.Euler();
 
   constructor(geo: THREE.BufferGeometry, max: number, opts: { transparent?: boolean; opacity?: number; emissive?: number } = {}) {
-    const mat = new THREE.MeshLambertMaterial({ vertexColors: true, transparent: opts.transparent, opacity: opts.opacity ?? 1, emissive: opts.emissive ?? 0x000000, depthWrite: !opts.transparent });
+    const mat = new THREE.MeshLambertMaterial({ vertexColors: true, transparent: !!opts.transparent, opacity: opts.opacity ?? 1, emissive: opts.emissive ?? 0x000000, depthWrite: !opts.transparent });
     this.mesh = new THREE.InstancedMesh(geo, mat, max);
     this.mesh.count = 0;
     this.mesh.frustumCulled = false;

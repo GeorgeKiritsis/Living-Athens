@@ -8,7 +8,11 @@ export default defineAdapter({
   needsProxy: true,
   attribution: [{ name: 'NASA FIRMS (VIIRS)', url: 'https://firms.modaps.eosdis.nasa.gov/', licence: 'NASA open data' }],
   async fetch(ctx) {
-    const csv = await (await ctx.get(`${requireProxy(ctx)}/firms?days=2`)).text();
+    const base = requireProxy(ctx);
+    // ask first, so a missing key is a quiet "offline" rather than a failed request
+    const health = await (await ctx.get(`${base}/health`)).json();
+    if (!health.firms) throw new Error('FIRMS_MAP_KEY not configured on the proxy');
+    const csv = await (await ctx.get(`${base}/firms?days=2`)).text();
     const [head, ...rows] = csv.trim().split('\n');
     if (!head?.startsWith('latitude')) throw new Error(`FIRMS: ${head?.slice(0, 80)}`);
     const cols = head.split(',');

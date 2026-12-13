@@ -42,7 +42,7 @@ class HttpError extends Error { constructor(public status: number, msg: string) 
 
 async function route(url: URL, env: Env, ctx: ExecutionContext): Promise<Response> {
   const p = url.pathname.replace(/\/+$/, '');
-  if (p === '' || p === '/health') return json({ ok: true, routes: ['/adsb/:lat/:lon/:nm', '/oasa?act=&p1=', '/oasa/locations?routes=', '/firms?days='] });
+  if (p === '' || p === '/health') return json({ ok: true, firms: !!env.FIRMS_MAP_KEY, routes: ['/adsb/:lat/:lon/:nm', '/oasa?act=&p1=', '/oasa/locations?routes=', '/firms?days='] });
 
   let m = p.match(/^\/adsb\/(-?\d+(?:\.\d+)?)\/(-?\d+(?:\.\d+)?)\/(\d+(?:\.\d+)?)$/);
   if (m) {
